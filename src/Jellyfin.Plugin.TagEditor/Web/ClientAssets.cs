@@ -6,6 +6,16 @@ public static class ClientAssets
 
     public static string Read(string name)
     {
+        if (name == "tag-editor.js")
+        {
+            return "(function(){\n" + Resource("toolkit.js") + "\n" + Resource(name) + "\n})();";
+        }
+
+        return Resource(name);
+    }
+
+    private static string Resource(string name)
+    {
         using var stream = typeof(Plugin).Assembly.GetManifestResourceStream($"Jellyfin.Plugin.TagEditor.Web.{name}")
             ?? throw new InvalidOperationException($"Missing embedded asset: {name}");
         using var reader = new StreamReader(stream);

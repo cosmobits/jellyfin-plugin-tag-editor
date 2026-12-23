@@ -1,15 +1,33 @@
 # Jellyfin Tag Toolkit
 
-An installable Jellyfin server plugin by **cosmobits**. It adds an **Edit tags** button to movie, series, episode, and music album detail pages in Jellyfin Web, plus an optional row of popular tags on the home page.
+An installable Jellyfin server plugin by **cosmobits**. Search, organize, and edit tags for movies, videos, music videos, series, episodes, and music albums in Jellyfin Web.
 
 The plugin loads its own web UI automatically. It does not require a JavaScript injector, edits to `index.html`, or writable web client files. Tag changes use an administrator-only endpoint that updates tags without submitting the rest of the item's metadata. If another tag editor saved changes while your dialog was open, your save is rejected so their changes are not overwritten.
 
-The popular-tags row is off by default. Enable it from **Dashboard → Plugins → Tag Editor → Settings**. It shows up to 12 tags ranked by how many items visible to the signed-in user have each tag; selecting one opens Jellyfin's filtered item list.
+## Using Tag Toolkit
+
+Go to **Dashboard → Plugins → Tag Toolkit → Settings** and refresh Jellyfin Web after saving. Search, smart suggestions, tag management and bulk editing are enabled by default. Each can be disabled independently. Home rows are opt-in.
+
+- **Find by tags** appears on Home. Use + to include, − to exclude, then choose **Match all** or **Match any**. Exclusions always win. Name a search to save and reopen it. Settings control the default match mode, saved searches and page size.
+- **Suggested tags** appear in the item editor. Shared tags carry three times the weight of shared genres. Choose whether to include genres and recent additions, and set a suggestion limit. Suggestions use local library metadata and require no external service.
+- **Home rows** include popular, favorite, recently added, trending and random tags. Choose which to display and set limits, minimum usage, count visibility and exclusions. Use **Choose favorites** on Home to pin tags. Recent tags rank by number of newly added items within the configured period. Trending compares tag counts in two consecutive groups of videos sorted by the user's last play date. Row badges show total visible item counts.
+- Favorites, recent tag choices and saved searches are scoped to this browser, server and account. Clearing site data removes them.
+- The search and administration dialogs load the signed-in user's supported titles and tags on demand. Large libraries can take longer to load. Home rows and smart recommendations are calculated on the server.
+
+### Managing tags as an administrator
+
+Open **Home → Manage tags**. Filter the directory by usage or possible duplicates. The duplicate filter compares case, spacing and punctuation. Renaming to an existing tag merges them. Settings control removal, rename/merge and the rare-tag threshold.
+
+To remove just **Sci-Fi** across videos, find the exact entry, choose **Remove → Videos only**, then review the before and after lists. Select **Apply** to confirm. Matching ignores capitalization. Other tags, including **Sci-Fi comedy**, are preserved. The scope includes accessible movies, episodes, music videos and standalone videos. Choose **All matching items** to include series and albums too.
+
+**Bulk edit** lets you select individual titles, all filtered results, episodes of a series or supported members of a collection. Copy tags from one title or enter comma-separated additions and removals. The selection persists across filters. Review every page of the preview before applying. Settings allow add-only editing, batch size and undo depth.
+
+Dashboard operations protect tags used by parental controls. Writes check each item's original tags and skip stale edits. Batches are not atomic. Stopping leaves completed batches in place. **Undo last change** restores confirmed edits in reverse operation order and checks for further edits. History is held in memory and is lost on refresh or account change. If a connection fails, reopen the dashboard to verify unconfirmed items before retrying.
 
 ## Compatibility
 
 - Jellyfin Server **10.11.x**, with its bundled Jellyfin Web client.
-- An administrator account is required to read or save tags through this plugin.
+- Signed-in viewers can search their accessible titles. Editing and the management dashboard require administrator privileges.
 - The first release targets ABI `10.11.0.0` and .NET 9. It does not claim compatibility with Jellyfin 10.10, 12, or 13.
 - The button is a Jellyfin Web feature. Native TV/mobile clients and separately hosted web clients do not automatically receive the button.
 - Standard Jellyfin base URLs and gzip/Brotli responses are supported.
@@ -24,15 +42,15 @@ The popular-tags row is off by default. Enable it from **Dashboard → Plugins �
    ```
 
 3. Open **Catalog**, install the plugin, and restart Jellyfin.
-4. Refresh Jellyfin Web and sign in as an administrator. Open a supported item and choose **Edit tags** beside its tags. If that layout has no tag container, the button appears near the item title or in the lower right.
+4. Refresh Jellyfin Web and sign in as an administrator. Open a supported item and choose **Add tags** or the pencil beside existing tags. If that layout has no tag container, the button appears near the item title or in the lower right.
 5. To show popular tags on the home page, open **Dashboard → Plugins → Tag Toolkit → Settings** and enable the option.
 
-Use Enter or a comma to add a tag, choose an existing tag suggestion, or remove a tag with its × button. Save also adds text still in the input. Escape or Cancel closes the dialog. Saves support up to 100 tags with 256 characters per tag; names are trimmed and duplicate names are combined without regard to capitalization.
+Type to see matching library tags. Click a suggestion or use the arrow keys and Enter to select one. A comma or Enter finishes a new tag. Use × to remove a tag. Save also adds text still in the input. Escape dismisses open suggestions first. Press Escape again or choose Cancel to close the dialog. Saves support up to 100 tags with 256 characters per tag; names are trimmed and duplicate names are combined without regard to capitalization.
 
 ## Install a local build
 
 1. Build the package with the command below, or use the prepared ZIP in `artifacts/`.
-2. Stop Jellyfin. Create a folder such as `TagEditor_1.0.0.0` inside its **data directory's `plugins` folder**.
+2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.0.0` inside its **data directory's `plugins` folder**.
 3. Extract `Jellyfin.Plugin.TagEditor.dll` from the ZIP directly into that folder.
 4. Start Jellyfin and refresh the browser. The plugin should appear in **Dashboard → Plugins**.
 

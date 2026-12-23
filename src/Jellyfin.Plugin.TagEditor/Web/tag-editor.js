@@ -15,6 +15,7 @@
     let permission;
     let dialogState;
     let opening = false;
+    const toolkit = createTagToolkit(homeContext);
     let homeKey = '';
     let homePendingKey = '';
     let homeLoadedKey = '';
@@ -75,10 +76,24 @@
     function placeLauncher(control) {
         const page = visiblePage();
         const tags = page.querySelector('.itemTags');
+        const inline = tags && !tags.classList.contains('hide') && tags.textContent.trim();
+        const button = control.querySelector('button');
+        const label = inline ? 'Edit tags' : 'Add tags';
+        if (button.title !== label) {
+            button.title = label;
+            button.setAttribute('aria-label', label);
+            button.innerHTML = inline
+                ? '<span class="material-icons" aria-hidden="true" data-icon="edit"></span>'
+                : '<span class="material-icons" aria-hidden="true" data-icon="add"></span>Add tags';
+        }
         const anchor = tags || page.querySelector('.detailPagePrimaryContainer, .nameContainer');
         if (anchor) {
             // Avoid mutations when already placed; our own observer must not loop.
-            if (anchor.nextElementSibling !== control) anchor.after(control);
+            if (inline) {
+                if (control.parentNode !== tags) tags.append(control);
+            } else if (anchor.nextElementSibling !== control) {
+                anchor.after(control);
+            }
             control.classList.remove(`${ROOT}__button--fallback`);
         } else {
             if (!control.isConnected) page.append(control);
@@ -124,9 +139,6 @@
             const button = document.createElement('button');
             button.type = 'button';
             button.className = `${ROOT}__button`;
-            button.title = 'Edit tags';
-            button.setAttribute('aria-label', 'Edit tags');
-            button.innerHTML = '<span class="material-icons" aria-hidden="true">edit</span>';
             button.addEventListener('click', event => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -158,97 +170,84 @@
         document.querySelectorAll(`.${ROOT}__popular`).forEach(element => element.remove());
     }
 
-    function renderPopularTags(ctx, tags) {
+    function renderPopularTags(ctx, state) {
         const page = document.querySelector('.homePage:not(.hide)');
         const container = page?.querySelector('.homeSectionsContainer, .sections');
-        if (!container) return false;
+        if (!container) return;
 
         const section = document.createElement('section');
-        section.className = `${ROOT}__popular verticalSection`;
-        section.setAttribute('aria-label', 'Popular tags');
-        const title = document.createElement('h2');
-        title.className = 'sectionTitle';
-        title.textContent = 'Popular tags';
-        const row = document.createElement('div');
-        row.className = `${ROOT}__popular-row`;
+        section.className = `${ROOT}__popular verticalSection padded-left padded-right`;
+        section.setAttribute('aria-label', 'Tag Toolkit');
+        toolkit.home(ctx, state, section, (heading, tags) => {
+            if (!tags?.length) return;
+            const title = document.createElement('h2');
+            title.className = 'sectionTitle';
+            title.textContent = heading;
+            const row = document.createElement('div');
+            row.className = `${ROOT}__popular-row`;
 
-        tags.forEach(tag => {
-            const name = tag.Name ?? tag.name;
-            if (!name) return;
-            const link = document.createElement('a');
-            const query = new URLSearchParams({
-                type: 'tag',
-                tag: name,
-                serverId: ctx.api.serverId() || ''
+            tags.forEach(tag => {
+                const name = tag.Name ?? tag.name;
+                if (!name) return;
+                const link = document.createElement('a');
+                const query = new URLSearchParams({
+                    type: 'tag',
+                    tag: name,
+                    serverId: ctx.api.serverId() || ''
+                });
+                link.href = `#/list?${query}`;
+                link.className = `${ROOT}__popular-tag`;
+                link.textContent = name;
+                const count = Number(tag.Count ?? tag.count);
+                if (state.config.ShowCounts !== false && Number.isFinite(count) && count > 0) {
+                    const badge = document.createElement('span');
+                    badge.className = `${ROOT}__popular-count`;
+                    badge.textContent = count.toLocaleString();
+                    link.append(badge);
+                }
+                row.append(link);
             });
-            link.href = `#/list?${query}`;
-            link.className = `${ROOT}__popular-tag`;
-            link.textContent = name;
-            const count = Number(tag.Count ?? tag.count);
-            if (Number.isFinite(count) && count > 0) {
-                const badge = document.createElement('span');
-                badge.className = `${ROOT}__popular-count`;
-                badge.textContent = count.toLocaleString();
-                link.append(badge);
-            }
-            row.append(link);
-        });
 
-        if (!row.childElementCount) return true;
-        section.append(title, row);
-        container.prepend(section);
-        return true;
+            if (!row.childElementCount) return;
+            section.append(title, row);
+        });
+        if (section.childElementCount) container.prepend(section);
     }
 
     async function refreshPopularTags() {
         if (destroyed) return;
         const ctx = homeContext();
-        if (!ctx) {
-            homeKey = '';
+        const key = ctx?.session || '';
+        if (homeKey !== key) {
+            toolkit.reset(session()?.session);
+            homeKey = key;
+            homeLoadedKey = '';
             homePendingKey = '';
-            homeLoadedKey = '';
-            homeTags = null;
-            removePopularTags();
-            return;
-        }
-
-        if (homeLoadedKey === ctx.session) {
-            if (homeTags?.length && !document.querySelector(`.${ROOT}__popular`)) {
-                renderPopularTags(ctx, homeTags);
-            }
-            return;
-        }
-        if (homePendingKey === ctx.session) return;
-        if (homeKey !== ctx.session) {
-            homeKey = ctx.session;
-            homeLoadedKey = '';
             homeTags = null;
             removePopularTags();
         }
-
-        homePendingKey = ctx.session;
-        try {
-            const settings = await ctx.api.getJSON(ctx.api.getUrl('TagEditor/Settings'));
-            if (destroyed || homeContext()?.session !== ctx.session) return;
-            if (!(settings.ShowPopularTags ?? settings.showPopularTags)) {
-                homeTags = null;
-                homeLoadedKey = ctx.session;
-                removePopularTags();
+        if (!ctx || homePendingKey === key) return;
+        ctx.reloadHome = () => {
+            if (destroyed || homeContext()?.session !== key) return;
+            homeLoadedKey = '';
+            removePopularTags();
+            schedule();
+        };
+        if (homeLoadedKey !== key) {
+            homePendingKey = key;
+            try {
+                const state = await toolkit.loadHome(ctx);
+                if (destroyed || homeContext()?.session !== key) return;
+                homeTags = state;
+                homeLoadedKey = key;
+            } catch (error) {
+                console.debug('[Tag Toolkit] Could not load settings.', error);
                 return;
+            } finally {
+                if (homePendingKey === key) homePendingKey = '';
             }
-
-            const tags = await ctx.api.getJSON(ctx.api.getUrl('TagEditor/PopularTags'));
-            if (destroyed || homeContext()?.session !== ctx.session) return;
-            homeTags = Array.isArray(tags) ? tags : [];
-            homeLoadedKey = ctx.session;
-            renderPopularTags(ctx, homeTags);
-        } catch (error) {
-            if (!destroyed && homeContext()?.session === ctx.session) {
-                console.debug('[Tag Editor] Could not load popular tags.', error);
-            }
-        } finally {
-            if (homePendingKey === ctx.session) homePendingKey = '';
         }
+        if (!document.querySelector(`.${ROOT}__popular`)) renderPopularTags(ctx, homeTags);
     }
 
     async function suggestions(ctx) {
@@ -256,7 +255,9 @@
             const filters = await ctx.api.getJSON(ctx.api.getUrl('Items/Filters', {
                 UserId: ctx.api.getCurrentUserId(), Recursive: true
             }));
-            return (filters.Tags || []).map(tag => typeof tag === 'string' ? tag : tag.Name).filter(Boolean);
+            return (filters.Tags ?? filters.tags ?? [])
+                .map(tag => typeof tag === 'string' ? tag : tag?.Name ?? tag?.name)
+                .filter(tag => typeof tag === 'string' && tag.trim());
         } catch {
             return []; // Suggestions are optional; editing still works when unavailable.
         }
@@ -288,11 +289,16 @@
         dialog.innerHTML = `
             <form class="${ROOT}__panel">
                 <h2 id="jfte-title" class="${ROOT}__title"></h2>
-                <label for="jfte-input">Tags</label>
-                <div class="${ROOT}__tag-editor">
-                    <input id="jfte-input" class="${ROOT}__tag-input" maxlength="256" autocomplete="off" placeholder="Add a tag">
-                    <div class="${ROOT}__suggestions" hidden></div>
+                <div class="${ROOT}__label">
+                    <label for="jfte-input">Tags</label>
+                    <button type="button" class="${ROOT}__info" aria-label="How to add tags" aria-describedby="jfte-tip">i</button>
+                    <span id="jfte-tip" role="tooltip">Type a comma or press Enter to finish a tag and start another.</span>
                 </div>
+                <div class="${ROOT}__tag-editor">
+                    <input id="jfte-input" class="${ROOT}__tag-input" role="combobox" aria-autocomplete="list" aria-controls="jfte-options" aria-expanded="false" maxlength="256" autocomplete="off" placeholder="Add a tag">
+                </div>
+                <div id="jfte-options" class="${ROOT}__suggestions" role="listbox" aria-label="Suggested tags" hidden></div>
+                <div class="jft-row jft-smart"></div>
                 <p class="${ROOT}__error" role="alert" hidden></p>
                 <div class="${ROOT}__actions">
                     <button type="button" data-cancel>Cancel</button>
@@ -305,12 +311,17 @@
         const editor = dialog.querySelector(`.${ROOT}__tag-editor`);
         const list = dialog.querySelector(`.${ROOT}__suggestions`);
         const error = dialog.querySelector('[role="alert"]');
+        const smart = dialog.querySelector('.jft-smart');
         let tags = [...item.tags];
-        let knownTags = [];
+        let knownTags;
+        let debounce;
+        let generation = 0;
+        let selected = -1;
         let busy = false;
 
         function close(force = false) {
             if (busy && !force) return;
+            hideSuggestions();
             dialogListeners.abort();
             dialog.remove();
             dialogState = undefined;
@@ -324,21 +335,50 @@
             render();
         }
 
-        function renderSuggestions() {
+        function hideSuggestions() {
+            window.clearTimeout(debounce);
+            ++generation;
+            selected = -1;
+            input.removeAttribute('aria-activedescendant');
+            input.setAttribute('aria-expanded', 'false');
+            list.hidden = true;
+            list.replaceChildren();
+        }
+
+        function scheduleSuggestions() {
+            hideSuggestions();
             const query = input.value.trim().toLowerCase();
-            const matches = !busy && query ? knownTags.filter(tag =>
-                tag.toLowerCase().includes(query)
-                && !tags.some(existing => existing.toLowerCase() === tag.toLowerCase())
-            ).slice(0, 8) : [];
-            list.replaceChildren(...matches.map(tag => {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = `${ROOT}__suggestion`;
-                button.textContent = tag;
-                button.addEventListener('click', () => { add(tag); input.focus(); });
-                return button;
-            }));
-            list.hidden = !matches.length;
+            if (busy || !query) return;
+            const run = generation;
+            debounce = window.setTimeout(async () => {
+                knownTags ??= suggestions(ctx);
+                const names = await knownTags;
+                if (run !== generation || !dialog.isConnected) return;
+                const seen = new Set(tags.map(tag => tag.toLowerCase()));
+                const prefixes = [];
+                const others = [];
+                for (const name of names) {
+                    const key = name.toLowerCase();
+                    if (seen.has(key) || !key.includes(query)) continue;
+                    seen.add(key);
+                    (key.startsWith(query) ? prefixes : others).push(name);
+                    if (prefixes.length === 8) break;
+                }
+                const matches = prefixes.concat(others).slice(0, 8);
+                if (!matches.length) return;
+                matches.forEach((name, index) => {
+                    const option = document.createElement('div');
+                    option.id = `jfte-option-${index}`;
+                    option.setAttribute('role', 'option');
+                    option.className = `${ROOT}__suggestion`;
+                    option.textContent = name;
+                    option.addEventListener('click', () => { add(name); input.focus(); });
+                    list.append(option);
+                });
+                list.hidden = false;
+                input.setAttribute('aria-expanded', 'true');
+                list.firstElementChild.scrollIntoView?.({ block: 'nearest' });
+            }, 180);
         }
 
         function render() {
@@ -356,14 +396,34 @@
                 pill.append(remove);
                 editor.insertBefore(pill, input);
             });
-            renderSuggestions();
+            smart.refresh?.();
+            scheduleSuggestions();
         }
 
-        input.addEventListener('input', renderSuggestions);
+        input.addEventListener('input', scheduleSuggestions);
+        // Keep the form from shifting under a pointer before its click fires.
+        form.addEventListener('mousedown', event => {
+            if (!list.hidden && event.target.closest('button, [role="option"]')) event.preventDefault();
+        });
+        input.addEventListener('blur', hideSuggestions);
+        input.addEventListener('focus', scheduleSuggestions);
+        const info = dialog.querySelector(`.${ROOT}__info`);
+        info.addEventListener('click', () => info.focus());
         input.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ',') {
+            if (event.isComposing) return;
+            if (!list.hidden && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault();
-                add(input.value);
+                const options = list.children;
+                options[selected]?.removeAttribute('aria-selected');
+                if (selected < 0 && event.key === 'ArrowUp') selected = 0;
+                selected = (selected + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+                const option = options[selected];
+                option.setAttribute('aria-selected', 'true');
+                input.setAttribute('aria-activedescendant', option.id);
+                option.scrollIntoView?.({ block: 'nearest' });
+            } else if (event.key === 'Enter' || event.key === ',') {
+                event.preventDefault();
+                add(selected < 0 ? input.value : list.children[selected].textContent);
             } else if (event.key === 'Backspace' && !input.value && tags.length) {
                 tags.pop();
                 render();
@@ -375,7 +435,8 @@
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                close();
+                if (!list.hidden) hideSuggestions();
+                else close();
             } else if (event.key === 'Tab') {
                 const focusable = [...form.elements]
                     .filter(element => !element.disabled && !element.closest('[hidden]'));
@@ -402,6 +463,7 @@
             try {
                 const saved = await request(ctx, 'PUT', { Tags: tags, OriginalTags: item.tags });
                 if (destroyed || !dialog.isConnected) return;
+                smart.remember?.(saved.tags.filter(t => !item.tags.includes(t)));
                 renderSavedTags(saved.tags);
                 close(true);
             } catch (failure) {
@@ -421,19 +483,24 @@
         dialogState = { close };
         render();
         document.body.append(dialog);
-        input.focus();
-        suggestions(ctx).then(result => {
-            if (!dialog.isConnected) return;
-            knownTags = result;
-            renderSuggestions();
+        toolkit.smart(ctx, smart, () => tags, name => {
+            const pending = input.value;
+            add(name);
+            input.value = pending;
+            input.focus();
         });
+        input.focus();
     }
 
     function renderSavedTags(tags) {
         const container = visiblePage().querySelector('.itemTags');
         if (!container) return;
-        const template = container.querySelector('a');
-        const prefix = template && container.firstChild?.nodeType === Node.TEXT_NODE
+        const template = container.querySelector('a') || document.createElement('a');
+        if (!template.hash) {
+            template.className = 'button-link';
+            template.href = '#/list?' + new URLSearchParams({ type: 'tag', serverId: window.ApiClient.serverId?.() || '' });
+        }
+        const prefix = template.isConnected && container.firstChild?.nodeType === Node.TEXT_NODE
             ? container.firstChild.textContent : 'Tags: ';
         const children = [document.createTextNode(prefix)];
         tags.forEach((tag, index) => {
@@ -450,8 +517,10 @@
                 children.push(document.createTextNode(tag));
             }
         });
+        const control = document.querySelector(`.${ROOT}`);
         container.replaceChildren(...children);
         container.classList.toggle('hide', !tags.length);
+        if (control) placeLauncher(control);
     }
 
     document.addEventListener('viewshow', schedule, { signal: listeners.signal });
@@ -471,6 +540,7 @@
         refresh: () => { activeKey = ''; schedule(); },
         destroy: () => {
             destroyed = true;
+            toolkit.reset();
             ++revision;
             listeners.abort();
             observer.disconnect();

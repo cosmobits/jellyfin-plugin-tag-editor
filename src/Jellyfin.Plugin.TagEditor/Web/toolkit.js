@@ -1,0 +1,554 @@
+// Shared by the home page and the item editor. Delivered inside the client asset closure.
+function createTagToolkit(homeContext) {
+    'use strict';
+    let modal;
+    let history = [];
+    let owner;
+    const lower = s => s.toLowerCase();
+    const same = (a, b) => lower(a) === lower(b);
+    const distinct = values => [...new Map(values.map(v => [lower(v), v])).values()];
+    const split = text => distinct(text.split(',').map(v => v.trim()).filter(Boolean));
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value || min));
+    const read = (ctx, key) => {
+        try { return JSON.parse(localStorage.getItem('jfte:' + ctx.session + ':' + key)) || []; }
+        catch { return []; }
+    };
+    function write(ctx, key, value) {
+        try { localStorage.setItem('jfte:' + ctx.session + ':' + key, JSON.stringify(value)); }
+        catch { window.alert('Browser storage is unavailable. Changes will not persist.'); }
+    }
+
+    function element(type, text, className) {
+        const node = document.createElement(type);
+        if (text !== undefined) node.textContent = text;
+        if (className) node.className = className;
+        return node;
+    }
+
+    function button(label, action, className = 'jft-button') {
+        const b = element('button', label, className);
+        b.type = 'button';
+        b.onclick = action;
+        return b;
+    }
+
+    function input(label, onInput) {
+        const el = element('input');
+        el.type = 'search';
+        el.placeholder = label;
+        el.setAttribute('aria-label', label);
+        el.oninput = onInput;
+        return el;
+    }
+
+    function select(label, values, onChange) {
+        const el = element('select');
+        el.setAttribute('aria-label', label);
+        values.forEach(value => el.add(new Option(value, value)));
+        el.onchange = onChange;
+        return el;
+    }
+
+    function row(...children) {
+        const box = element('div', undefined, 'jft-row');
+        box.append(...children);
+        return box;
+    }
+
+    // Jellyfin and TestServer may use different JSON naming policies.
+    function fields(value) {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k[0].toUpperCase() + k.slice(1), v]));
+    }
+    async function get(ctx, route) {
+        const result = await ctx.api.getJSON(ctx.api.getUrl('TagEditor/' + route));
+        return result && (Array.isArray(result) ? result.map(fields) : fields(result));
+    }
+
+    function reset(session) {
+        modal?.remove();
+        modal = null;
+        if (owner !== session) history = [];
+        owner = session;
+    }
+
+    async function smart(ctx, container, current, add) {
+        try {
+            const data = await get(ctx, 'Suggestions/' + encodeURIComponent(ctx.id));
+            if (!data?.Names || !container.isConnected) return;
+            const recent = data.UseRecentTags ? read(ctx, 'recent') : [];
+            const limit = clamp(data.SuggestionLimit, 1, 16);
+            const render = () => {
+                const tags = current();
+                const choices = distinct([...data.Names.slice(0, Math.max(1, limit - 2)), ...recent, ...data.Names])
+                    .filter(name => !tags.some(t => same(t, name))).slice(0, limit);
+                container.replaceChildren();
+                if (choices.length) container.append(element('span', 'Suggested'), ...choices.map(name =>
+                    button('+ ' + name, () => add(name))));
+            };
+            container.refresh = render;
+            if (data.UseRecentTags) container.remember = names => {
+                if (names.length) write(ctx, 'recent', distinct([...names, ...recent]).slice(0, 16));
+            };
+            render();
+        } catch { /* Offline recommendations must never block editing. */ }
+    }
+
+    async function loadHome(ctx) {
+        const config = await get(ctx, 'Settings');
+        const admin = (config.EnableManagement || config.EnableBulk)
+            && (await ctx.api.getCurrentUser()).Policy?.IsAdministrator;
+        const rows = config.ShowPopularTags || config.ShowFavoriteTags || config.ShowRecentTags
+            || config.ShowTrendingTags || config.ShowRandomTags;
+        const data = rows ? await get(ctx, 'Home').catch(() => ({ unavailable: true })) : {};
+        return { config, admin, data };
+    }
+
+    function home(ctx, state, section, addRow) {
+        const { config, admin, data } = state;
+        const actions = row();
+        const available = (data.Available || []).map(fields);
+        if (config.EnableCombinations) actions.append(button('Find by tags', () => open(ctx, config, false)));
+        if (admin) actions.append(button('Manage tags', () => open(ctx, config, true)));
+        if (config.ShowFavoriteTags && !data.unavailable) actions.append(button('Choose favorites', () => {
+            const dialog = show('Favorite tags');
+            const selected = new Set(read(ctx, 'pins'));
+            const list = element('div', undefined, 'jft-list');
+            const search = input('Filter tags', render);
+            function render() {
+                const matches = available.filter(t => lower(t.Name).includes(lower(search.value)));
+                paginate(list, matches, t => {
+                    const b = button(t.Name, () => {
+                        if (selected.has(t.Name)) selected.delete(t.Name);
+                        else selected.add(t.Name);
+                        b.setAttribute('aria-pressed', selected.has(t.Name));
+                    });
+                    b.setAttribute('aria-pressed', selected.has(t.Name));
+                    return b;
+                }, 50);
+            }
+            dialog.append(row(search, button('Save favorites', () => {
+                write(ctx, 'pins', [...selected]);
+                dialog.remove();
+                section.replaceChildren();
+                home(ctx, state, section, addRow);
+            }, 'jft-primary')), list);
+            render();
+        }));
+        if (actions.childElementCount) {
+            actions.classList.add('jft-home-actions');
+            section.append(actions);
+        }
+        if (data.unavailable) section.append(element('small', 'Could not load home tags. Refresh to retry.'));
+        const pins = read(ctx, 'pins');
+        const favorites = pins.map(name => available.find(t => t.Name === name)).filter(Boolean);
+        addRow('Favorite tags', favorites.slice(0, config.HomeLimit));
+        addRow('Popular tags', data.Popular);
+        addRow('Recently added', data.Recent);
+        addRow('Trending for you', data.Trending);
+        addRow('Discover tags', data.Random);
+    }
+
+    function show(title) {
+        modal?.remove();
+        const dialog = element('dialog', undefined, 'jft-dialog');
+        modal = dialog;
+        dialog.setAttribute('aria-label', title);
+        const close = button('Close', () => dialog.remove());
+        dialog.append(row(element('h2', title), close));
+        document.body.append(dialog);
+        if (dialog.showModal) dialog.showModal();
+        else dialog.open = true;
+        dialog.onclose = () => dialog.remove();
+        dialog.onclick = e => {
+            if (e.target !== dialog || dialog.dataset.busy) return;
+            const r = dialog.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.remove();
+        };
+        return dialog;
+    }
+
+    function paginate(container, items, build, size) {
+        let page = 0;
+        function render() {
+            const start = page * size;
+            const end = Math.min(start + size, items.length);
+            const nav = row(element('span', items.length ? (start + 1) + '–' + end + ' of ' + items.length : 'No matches'));
+            if (start) nav.append(button('Previous', () => { page--; render(); }));
+            if (end < items.length) nav.append(button('Next', () => { page++; render(); }));
+            container.replaceChildren(nav, ...items.slice(start, end).map(build));
+        }
+        render();
+    }
+
+    function title(i) {
+        const prefix = i.Series ? i.Series + ' · S' + (i.Season ?? '?') + ' E' + (i.Number ?? '?') + ' · ' : '';
+        return prefix + i.Name + (i.ProductionYear ? ' (' + i.ProductionYear + ')' : '');
+    }
+
+    function indexTags(items) {
+        const tags = new Map();
+        for (const item of items) {
+            for (const tag of new Set(item.Tags)) {
+                if (!tags.has(tag)) tags.set(tag, []);
+                tags.get(tag).push(item);
+            }
+        }
+        return tags;
+    }
+
+    async function open(ctx, config, manage) {
+        const dialog = show(manage ? 'Manage tags' : 'Find by tags');
+        const body = element('div', 'Loading library…', 'jft-body');
+        dialog.append(body);
+        try {
+            const result = await get(ctx, manage ? 'Management' : 'Catalog');
+            if (!dialog.isConnected || homeContext()?.session !== ctx.session) return;
+            const items = (manage ? result.Items.map(fields) : result).sort((a, b) => a.Name.localeCompare(b.Name));
+            body.replaceChildren();
+            if (manage) dashboard(ctx, config, dialog, body, items, result.Protected.map(lower));
+            else searchLibrary(ctx, config, body, items);
+        } catch {
+            body.textContent = 'Could not load the library. Check your permissions and refresh the page.';
+        }
+    }
+
+    function searchLibrary(ctx, config, body, items) {
+        const names = distinct([...indexTags(items).keys()]).sort((a, b) => a.localeCompare(b));
+        const include = new Set();
+        const exclude = new Set();
+        const match = select('Match', ['Match all', 'Match any'], results);
+        match.selectedIndex = config.MatchAllByDefault ? 0 : 1;
+        const search = input('Search tags', choices);
+        const selected = row();
+        const suggestions = element('div', undefined, 'jft-options');
+        const list = element('div', undefined, 'jft-list');
+        const saved = row();
+        const save = button('Save search', () => {
+            const name = window.prompt('Name this search')?.trim();
+            if (!name) return;
+            write(ctx, 'searches', [...read(ctx, 'searches').filter(s => s.name !== name),
+                { name, include: [...include], exclude: [...exclude], any: match.selectedIndex }]);
+            presets();
+        });
+        function presets() {
+            saved.replaceChildren();
+            for (const entry of read(ctx, 'searches')) {
+                const remove = button('×', () => {
+                    write(ctx, 'searches', read(ctx, 'searches').filter(s => s.name !== entry.name));
+                    presets();
+                });
+                remove.setAttribute('aria-label', 'Delete ' + entry.name);
+                saved.append(row(button(entry.name, () => {
+                    include.clear();
+                    exclude.clear();
+                    entry.include.forEach(t => include.add(t));
+                    entry.exclude.forEach(t => exclude.add(t));
+                    match.selectedIndex = entry.any;
+                    update();
+                }), remove));
+            }
+        }
+        function choices() {
+            const found = names.filter(t => lower(t).includes(lower(search.value)) && !include.has(t) && !exclude.has(t));
+            const exact = found.findIndex(name => same(name, search.value));
+            if (exact > 0) found.unshift(...found.splice(exact, 1));
+            suggestions.replaceChildren(...found.slice(0, 10).map(name => {
+                const pick = set => { set.add(name); search.value = ''; update(); search.focus(); };
+                const yes = button('+ ' + name, () => pick(include));
+                const no = button('−', () => pick(exclude));
+                no.setAttribute('aria-label', 'Exclude ' + name);
+                no.title = 'Exclude ' + name;
+                return row(yes, no);
+            }));
+        }
+        function results() {
+            const required = [...include].map(lower);
+            const blocked = [...exclude].map(lower);
+            const found = items.filter(item => {
+                const tags = item.Tags.map(lower);
+                return !blocked.some(t => tags.includes(t)) && (!required.length ||
+                    required[match.selectedIndex ? 'some' : 'every'](t => tags.includes(t)));
+            });
+            paginate(list, found, item => {
+                const link = element('a', title(item), 'jft-result');
+                link.href = '#/details?' + new URLSearchParams({ id: item.Id.replaceAll('-', ''), serverId: ctx.api.serverId() });
+                link.append(element('small', item.Tags.join(' · ') || item.Type));
+                return link;
+            }, clamp(config.ResultsPerPage, 5, 100));
+        }
+        function update() {
+            selected.replaceChildren();
+            for (const set of [include, exclude]) {
+                for (const tag of set) selected.append(button((set === include ? 'Include ' : 'Exclude ') + tag + ' ×',
+                    () => { set.delete(tag); update(); }, set === include ? 'jft-primary' : 'jft-danger'));
+            }
+            save.disabled = !include.size && !exclude.size;
+            choices();
+            results();
+        }
+        const tools = row(search, match);
+        if (config.AllowSavedSearches) { tools.append(save); presets(); }
+        body.append(saved, tools, selected, element('small', 'Use + to include a tag or − to exclude it.'), suggestions, list);
+        update();
+        search.focus();
+    }
+
+    function dashboard(ctx, config, dialog, body, items, protectedTags) {
+        const limit = clamp(config.BatchSize, 1, 100);
+        const pageSize = 30;
+        const locked = name => protectedTags.includes(lower(name.trim()));
+        const status = element('p', '', 'jft-status');
+        status.setAttribute('role', 'status');
+        const panel = element('div');
+        const menu = row();
+        const undo = button('Undo', () => preview('undo', history[0].changes, 'Undo ' + history[0].label));
+        const directory = button('Tags', () => view(false));
+        const bulk = button('Bulk edit', () => view(true));
+        if (config.EnableManagement) menu.append(directory);
+        if (config.EnableBulk) menu.append(bulk);
+        menu.append(undo);
+        body.append(menu, status, panel);
+        let bulkMode = !config.EnableManagement;
+        function view(useBulk) {
+            bulkMode = useBulk;
+            menu.hidden = false;
+            directory.setAttribute('aria-pressed', !useBulk);
+            bulk.setAttribute('aria-pressed', useBulk);
+            undo.hidden = !history.length || !config.UndoDepth;
+            if (history.length) undo.textContent = 'Undo last change (' + history[0].changes.length + ')';
+            panel.replaceChildren();
+            if (useBulk) selection();
+            else tags();
+        }
+
+        function tags() {
+            const index = indexTags(items);
+            const names = [...index.keys()].sort((a, b) => index.get(b).length - index.get(a).length || a.localeCompare(b));
+            const normalized = name => lower(name).normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+            const aliases = new Map();
+            for (const name of names) {
+                const key = normalized(name);
+                if (!aliases.has(key)) aliases.set(key, []);
+                aliases.get(key).push(name);
+            }
+            const search = input('Filter tags', render);
+            const kind = select('Usage', ['All tags', 'Rare', 'Possible duplicates', 'Protected'], render);
+            const list = element('div', undefined, 'jft-list');
+            function render() {
+                const found = names.filter(name => lower(name).includes(lower(search.value))
+                    && [true, index.get(name).length <= config.RareThreshold, aliases.get(normalized(name)).length > 1, locked(name)][kind.selectedIndex]);
+                paginate(list, found, name => {
+                    const variants = aliases.get(normalized(name)).filter(v => v !== name);
+                    const label = element('strong', name + ' · ' + index.get(name).length);
+                    if (variants.length) label.append(element('small', 'Similar to ' + variants.join(', ')));
+                    const actions = row(label);
+                    if (locked(name)) actions.append(element('small', 'Protected by parental controls'));
+                    else {
+                        if (config.AllowRename) actions.append(button('Rename or merge', () => edit(name, true)));
+                        if (config.AllowRemoval) actions.append(button('Remove', () => edit(name, false), 'jft-danger'));
+                    }
+                    return actions;
+                }, pageSize);
+            }
+            panel.append(row(search, kind), list);
+            render();
+        }
+
+        function edit(name, rename) {
+            const target = input('New or existing tag', update);
+            target.maxLength = 256;
+            const scope = select('Scope', ['All matching items', 'Videos only', 'Movies', 'Episodes', 'Series', 'Music albums'], update);
+            const affected = items.filter(i => i.Tags.some(t => same(t, name)));
+            const check = button('Preview changes', () => {
+                const changes = candidates().map(item => {
+                    const next = item.Tags.filter(t => !same(t, name));
+                    if (rename && !next.some(t => same(t, target.value.trim()))) next.push(target.value.trim());
+                    return change(item, next);
+                });
+                preview(rename ? 'rename' : 'remove', changes, rename ? name + ' → ' + target.value.trim() : 'Remove “' + name + '”',
+                    name, target.value.trim());
+            }, 'jft-primary');
+            function candidates() {
+                return affected.filter(i => [true, !['Series', 'MusicAlbum'].includes(i.Type), i.Type === 'Movie',
+                    i.Type === 'Episode', i.Type === 'Series', i.Type === 'MusicAlbum'][scope.selectedIndex]);
+            }
+            function update() {
+                const count = candidates().length;
+                check.textContent = 'Preview ' + count + ' items';
+                check.disabled = !count || (rename && (!target.value.trim() || locked(target.value)));
+            }
+            panel.replaceChildren(element('h3', (rename ? 'Rename or merge “' : 'Remove “') + name + '”'),
+                element('p', 'Matches the whole tag, ignoring capitalization. Other tags stay unchanged.'));
+            if (rename) panel.append(target, element('p', 'An existing destination merges the tags. Protected destinations cannot be used.'));
+            panel.append(row(scope, check, button('Back', () => view(false))));
+            update();
+        }
+
+        function selection() {
+            const chosen = new Set();
+            const search = input('Title or series', render);
+            const tag = input('Has exact tag', render);
+            const kind = select('Media type', ['All types', ...new Set(items.map(i => i.Type))], render);
+            const add = input('Add tags, comma separated', update);
+            const remove = input('Remove tags, comma separated', update);
+            remove.hidden = config.BulkAllowRemoval === false;
+            const list = element('div', undefined, 'jft-list');
+            const all = button('Select all matches', () => { filtered().forEach(i => chosen.add(i)); render(); });
+            const clear = button('Clear selection', () => { chosen.clear(); render(); });
+            const check = button('Preview', () => {
+                const additions = split(add.value);
+                const removals = split(remove.value).map(lower);
+                const changes = [...chosen].map(item => {
+                    const next = item.Tags.filter(t => !removals.includes(lower(t)));
+                    for (const name of additions) if (!next.some(t => same(t, name))) next.push(name);
+                    return change(item, next);
+                });
+                preview('bulk', changes, 'Bulk edit');
+            }, 'jft-primary');
+            const note = element('small');
+            function update() {
+                const names = [...split(add.value), ...split(remove.value)];
+                const invalid = names.some(t => locked(t) || t.length > 256);
+                note.textContent = invalid ? 'Protected tags and names longer than 256 characters cannot be used.' : '';
+                check.textContent = 'Preview selection (' + chosen.size + ')';
+                check.disabled = !chosen.size || !names.length || invalid;
+            }
+            function filtered() {
+                return items.filter(i => lower(title(i)).includes(lower(search.value)) && (!kind.selectedIndex || i.Type === kind.value)
+                    && (!tag.value.trim() || i.Tags.some(t => same(t, tag.value.trim()))));
+            }
+            function render() {
+                const found = filtered();
+                all.textContent = 'Select all ' + found.length + ' matches';
+                paginate(list, found, item => {
+                    const box = element('input');
+                    box.type = 'checkbox';
+                    box.checked = chosen.has(item);
+                    box.onchange = () => { if (box.checked) chosen.add(item); else chosen.delete(item); update(); };
+                    const label = element('label');
+                    label.append(box, ' ' + title(item), element('small', item.Tags.join(' · ') || 'Untagged'));
+                    const result = row(label);
+                    if (item.Tags.length) result.append(button('Copy tags', () => {
+                        add.value = item.Tags.filter(t => !locked(t) && !t.includes(',')).join(', ');
+                        update();
+                        if (item.Tags.some(t => locked(t) || t.includes(','))) note.textContent = 'Skipped protected tags and names containing commas.';
+                    }));
+                    if (item.Type === 'Series') result.append(button('Select episodes', () => {
+                        items.filter(i => i.SeriesId === item.Id).forEach(i => chosen.add(i));
+                        render();
+                    }));
+                    return result;
+                }, pageSize);
+                update();
+            }
+            const collections = select('Select collection', ['Select a collection…'], async () => {
+                if (!collections.selectedIndex) return;
+                collections.disabled = true;
+                try {
+                    const result = await ctx.api.getItems(ctx.userId, { ParentId: collections.value, EnableImages: false });
+                    const ids = new Set(result.Items.map(i => i.Id.replaceAll('-', '').toLowerCase()));
+                    const matches = items.filter(i => ids.has(i.Id.replaceAll('-', '').toLowerCase()));
+                    matches.forEach(i => chosen.add(i));
+                    render();
+                    status.textContent = matches.length + ' supported collection items selected. Review the selection before saving.';
+                } catch { status.textContent = 'Unable to load this collection.'; }
+                finally { collections.selectedIndex = 0; collections.disabled = false; }
+            });
+            collections.hidden = true;
+            ctx.api.getItems?.(ctx.userId, { IncludeItemTypes: 'BoxSet', Recursive: true, SortBy: 'SortName', EnableImages: false })
+                .then(result => {
+                    result.Items.forEach(i => collections.add(new Option(i.Name, i.Id)));
+                    collections.hidden = !result.Items.length;
+                }).catch(() => { /* Selection by title remains available. */ });
+            panel.append(row(search, tag, kind), row(all, clear, collections), row(add, remove), row(check, note), list);
+            render();
+        }
+
+        function change(item, next) {
+            return { Id: item.Id, OriginalTags: item.Tags, Tags: next };
+        }
+
+        const byId = new Map(items.map(item => [item.Id, item]));
+        function preview(operation, edits, label, source, target) {
+            const changes = edits.filter(e => JSON.stringify(e.Tags) !== JSON.stringify(e.OriginalTags));
+            if (!changes.length) { status.textContent = 'No changes needed.'; return; }
+            const invalid = changes.some(e => e.Tags.length > Math.max(100, e.OriginalTags.length) && operation !== 'undo');
+            if (invalid) { status.textContent = 'One or more items would exceed 100 tags. Reduce the selection or additions.'; return; }
+            const list = element('div', undefined, 'jft-list');
+            paginate(list, changes, e => {
+                const text = element('div', byId.has(e.Id) ? title(byId.get(e.Id)) : 'Unavailable item');
+                text.append(element('small', 'Before · ' + (e.OriginalTags.join(', ') || 'None')),
+                    element('small', 'After · ' + (e.Tags.join(', ') || 'None')));
+                return text;
+            }, pageSize);
+            const apply = button('Apply to ' + changes.length + ' items', () => run(operation, changes, label, source, target), 'jft-primary');
+            menu.hidden = true;
+            const previous = [...panel.childNodes];
+            panel.replaceChildren(row(element('h3', label), apply, button('Cancel', () => {
+                menu.hidden = false;
+                panel.replaceChildren(...previous);
+            })), list);
+            dialog.scrollTop = 0;
+        }
+
+        async function run(operation, changes, label, source, target) {
+            const reverse = [];
+            let processed = 0;
+            let stop = false;
+            const cancel = button('Stop after current batch', () => { stop = true; cancel.disabled = true; });
+            dialog.dataset.busy = 'true';
+            dialog.oncancel = e => e.preventDefault();
+            const close = dialog.querySelector('button');
+            close.disabled = true;
+            panel.replaceChildren(cancel);
+            const failed = [];
+            try {
+                for (let start = 0; start < changes.length && !stop; start += limit) {
+                    if (!dialog.isConnected || homeContext()?.session !== ctx.session) return;
+                    status.textContent = 'Saving ' + start + ' of ' + changes.length + '…';
+                    const batch = changes.slice(start, start + limit);
+                    const results = await ctx.api.ajax({
+                        url: ctx.api.getUrl('TagEditor/Batch'), type: 'POST', dataType: 'json', contentType: 'application/json',
+                        data: JSON.stringify({ Operation: operation, Items: batch, Source: source, Target: target })
+                    });
+                    if (homeContext()?.session !== ctx.session) return;
+                    const outcomes = new Map(results.map(fields).map(r => [r.Id, r.Status]));
+                    for (const edit of batch) {
+                        processed++;
+                        if (outcomes.get(edit.Id) !== 'Updated') {
+                            failed.push((byId.get(edit.Id)?.Name || edit.Id) + ' (' + (outcomes.get(edit.Id) || 'unknown') + ')');
+                            continue;
+                        }
+                        const item = byId.get(edit.Id);
+                        if (item) item.Tags = edit.Tags;
+                        reverse.push({ Id: edit.Id, OriginalTags: edit.Tags, Tags: edit.OriginalTags });
+                    }
+                }
+            } catch {
+                failed.push('Request failed. Reopen the dashboard to verify the last batch.');
+            } finally {
+                delete dialog.dataset.busy;
+                dialog.oncancel = null;
+                close.disabled = false;
+                if (owner === ctx.session && reverse.length) {
+                    if (operation === 'undo') {
+                        const restored = new Set(reverse.map(e => e.Id));
+                        history[0].changes = changes.filter(e => !restored.has(e.Id));
+                        if (!history[0].changes.length) history.shift();
+                    } else if (config.UndoDepth) {
+                        history.unshift({ label, changes: reverse });
+                        history.length = Math.min(history.length, config.UndoDepth);
+                    }
+                    ctx.reloadHome();
+                }
+                status.textContent = reverse.length + ' updated. ' + (changes.length - processed) + ' unconfirmed or skipped. ' +
+                    (failed.length ? 'Issues (' + failed.length + ') ' + failed.slice(0, 5).join(', ') : '');
+                view(bulkMode);
+            }
+        }
+
+        view(bulkMode);
+    }
+
+    return { loadHome, home, smart, reset };
+}

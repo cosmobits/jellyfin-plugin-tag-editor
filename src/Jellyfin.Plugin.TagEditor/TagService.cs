@@ -1,6 +1,5 @@
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
-using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
@@ -11,18 +10,18 @@ public sealed class TagService(ILibraryManager libraryManager) : IDisposable
 {
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    public static bool IsSupported(BaseItem item) => item is Movie or Series or Episode or MusicAlbum;
+    public static bool IsSupported(BaseItem item) => item is Video or Series or MusicAlbum;
 
     public BaseItem? FindItem(Guid id) => libraryManager.GetItemById(id);
 
-    public async Task<TagSaveResult> SaveAsync(Guid id, string[] originalTags, string[] tags)
+    public async Task<TagSaveResult> SaveAsync(Guid id, string[] originalTags, string[] tags, bool preserveExact = false)
     {
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
             // Reload under the lock: another tag editor may have saved while this dialog was open.
             var item = libraryManager.GetItemById(id);
-            if (item is null)
+            if (item is null || !IsSupported(item))
             {
                 return new(TagSaveStatus.NotFound);
             }
@@ -33,7 +32,7 @@ public sealed class TagService(ILibraryManager libraryManager) : IDisposable
             }
 
             var previousTags = item.Tags;
-            item.Tags = Normalize(tags);
+            item.Tags = preserveExact ? tags.ToArray() : Normalize(tags);
             try
             {
                 await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).ConfigureAwait(false);

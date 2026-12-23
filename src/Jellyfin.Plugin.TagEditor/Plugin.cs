@@ -22,7 +22,7 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     public override string Name => "Tag Toolkit";
 
-    public override string Description => "Edit tags and discover popular tags directly in Jellyfin Web.";
+    public override string Description => "Search by tag, personalize home rows, and manage tags across Jellyfin libraries.";
 
     public IEnumerable<PluginPageInfo> GetPages()
     {

@@ -2,11 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Jellyfin.Plugin.TagEditor.Configuration;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Data;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -22,16 +27,26 @@ public sealed class ApiIntegrationTests : IDisposable
 {
     private readonly TestServer _server;
     private readonly HttpClient _client;
+    private readonly PluginConfiguration _settings = new();
     private readonly TestMovie _item = new() { Id = Guid.NewGuid(), Name = "Film", Tags = ["Original"], Overview = "Keep this" };
 
     public ApiIntegrationTests()
     {
         var library = new Mock<ILibraryManager>();
         library.Setup(manager => manager.GetItemById(_item.Id)).Returns(_item);
+        library.Setup(manager => manager.GetParentItem(null, It.IsAny<Guid?>())).Returns(new TestFolder(_item));
         _server = new TestServer(new WebHostBuilder()
             .ConfigureServices(services =>
             {
                 services.AddSingleton(library.Object);
+                var users = new Mock<IUserManager>();
+                var user = new User("Viewer", "auth", "password");
+                user.SetPreference(PreferenceKind.BlockedTags, ["Restricted"]);
+                users.SetupGet(manager => manager.Users).Returns([user]);
+                users.Setup(manager => manager.GetUserById(It.IsAny<Guid>())).Returns(user);
+                services.AddSingleton(users.Object);
+                services.AddSingleton<Func<PluginConfiguration>>(() => _settings);
+                services.AddSingleton<PopularTagService>();
                 services.AddSingleton<TagService>();
                 services.AddControllers().AddApplicationPart(typeof(TagEditorController).Assembly);
                 services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("test", _ => { });
@@ -112,10 +127,93 @@ public sealed class ApiIntegrationTests : IDisposable
         Assert.Equal(["Original"], _item.Tags);
     }
 
+    [Fact]
+    public async Task DirectoryRemovalIsExactAndChecksForConcurrentChanges()
+    {
+        _client.DefaultRequestHeaders.Add("X-Test-Role", "admin");
+        _item.Tags = ["Sci-Fi", "Space", "Sci-Fi comedy", "Restricted"];
+        var edit = new BatchEdit(_item.Id, _item.Tags, ["Space", "Sci-Fi comedy", "Restricted"]);
+        var removal = new BatchRequest("remove", [edit], "sci-fi", null);
+        using var response = await _client.PostAsJsonAsync("/TagEditor/Batch", removal);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(edit.Tags, _item.Tags);
+        Assert.Equal("Keep this", _item.Overview);
+        using var repeat = await _client.PostAsJsonAsync("/TagEditor/Batch", removal);
+        Assert.Contains("Conflict", await repeat.Content.ReadAsStringAsync());
+        Assert.Equal(1, _item.SaveCount);
+    }
+
+    [Fact]
+    public async Task DirectoryCannotRemoveUnrelatedOrRestrictedTags()
+    {
+        _client.DefaultRequestHeaders.Add("X-Test-Role", "admin");
+        _item.Tags = ["Space", "Restricted"];
+        var request = new BatchRequest("remove", [new BatchEdit(_item.Id, _item.Tags, [])], "Space", null);
+        using var response = await _client.PostAsJsonAsync("/TagEditor/Batch", request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var restricted = await _client.PostAsJsonAsync("/TagEditor/Batch", request with { Operation = "bulk" });
+        Assert.Equal(HttpStatusCode.BadRequest, restricted.StatusCode);
+        _settings.EnableBulk = false;
+        using var disabled = await _client.PostAsJsonAsync("/TagEditor/Batch", request with { Operation = "bulk" });
+        Assert.Equal(HttpStatusCode.NotFound, disabled.StatusCode);
+        Assert.Equal(0, _item.SaveCount);
+    }
+
+    [Fact]
+    public async Task ManagementRequiresElevation()
+    {
+        _client.DefaultRequestHeaders.Add("X-Test-Role", "viewer");
+        using var response = await _client.GetAsync("/TagEditor/Management");
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using var post = await _client.PostAsJsonAsync("/TagEditor/Batch", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, post.StatusCode);
+    }
+
+    [Fact]
+    public void SmartSuggestionsUseSharedTagsBeforeGenres()
+    {
+        var movie = new Movie { Id = Guid.NewGuid(), Tags = ["Space"], Genres = ["Adventure"] };
+        Movie[] library = [movie, new() { Tags = ["space", "Orbit"] },
+            new() { Tags = ["Action"], Genres = ["Adventure"] }, new() { Tags = ["Unrelated"] }];
+        Assert.Equal(["Orbit", "Action"], PopularTagService.Suggest(library, movie, _settings));
+        _settings.UseGenres = false;
+        Assert.Equal(["Orbit"], PopularTagService.Suggest(library, movie, _settings));
+    }
+
     public void Dispose()
     {
         _client.Dispose();
         _server.Dispose();
+    }
+
+    private sealed class TestFolder(Movie movie) : Folder
+    {
+        protected override QueryResult<BaseItem> GetItemsInternal(InternalItemsQuery query)
+        {
+            Assert.NotNull(query.User);
+            Assert.True(query.Recursive);
+            return new QueryResult<BaseItem>([movie]);
+        }
+    }
+
+    [Fact]
+    public async Task ViewerRowsRespectSettingsAndTagExclusions()
+    {
+        _client.DefaultRequestHeaders.Add("X-Test-Role", "viewer");
+        _item.Tags = ["Space", "Drama", "Hidden", "space"];
+        _settings.ShowPopularTags = true;
+        _settings.PopularOrder = "Alphabetical";
+        _settings.HomeLimit = 1;
+        _settings.ShowFavoriteTags = true;
+        _settings.ExcludedTags = "HIDDEN";
+        var data = await _client.GetFromJsonAsync<HomeTags>("/TagEditor/Home");
+        Assert.Equal("Drama", Assert.Single(data!.Popular).Name);
+        Assert.Equal(2, data.Available.Length);
+        Assert.All(data.Available, tag => Assert.Equal(1, tag.Count));
+        Assert.Empty(data.Recent);
+        _settings.EnableCombinations = false;
+        using var response = await _client.GetAsync("/TagEditor/Catalog");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     private sealed class TestMovie : Movie
@@ -138,7 +236,7 @@ public sealed class ApiIntegrationTests : IDisposable
         {
             var role = Request.Headers["X-Test-Role"].ToString();
             if (role.Length == 0) return Task.FromResult(AuthenticateResult.NoResult());
-            var identity = new ClaimsIdentity([new Claim("admin", (role == "admin").ToString().ToLowerInvariant())], "test");
+            var identity = new ClaimsIdentity([new Claim("Jellyfin-UserId", Guid.NewGuid().ToString()), new Claim("admin", (role == "admin").ToString().ToLowerInvariant())], "test");
             return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(identity), "test")));
         }
     }

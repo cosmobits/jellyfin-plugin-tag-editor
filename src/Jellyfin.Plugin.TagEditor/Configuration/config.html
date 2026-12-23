@@ -1,60 +1,106 @@
 <!DOCTYPE html>
 <html>
-<head>
-    <title>Tag Toolkit</title>
-</head>
+<head><title>Tag Toolkit</title></head>
 <body>
-    <div id="tagEditorConfigurationPage" data-role="page" class="page type-interior pluginConfigurationPage configPage" data-require="emby-button,emby-checkbox">
-        <div data-role="content">
-            <div class="content-primary">
-                <h1>Tag Toolkit</h1>
-                <form class="configForm">
-                    <label class="checkboxContainer">
-                        <input is="emby-checkbox" type="checkbox" id="showPopularTags" />
-                        <span>Show popular tags on the home page</span>
-                    </label>
-                    <p>Displays up to 12 frequently used tags from libraries available to the signed-in user.</p>
-                    <div>
-                        <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
-                    </div>
-                </form>
-            </div>
+<div id="tagEditorConfigurationPage" data-role="page" class="page type-interior pluginConfigurationPage configPage" data-require="emby-button,emby-checkbox,emby-input,emby-select">
+    <div data-role="content">
+        <div class="content-primary">
+            <h1>Tag Toolkit</h1>
+            <p>Refresh the web client after saving. Favorites and saved searches are private to each account on this browser.</p>
+            <form class="configForm">
+                <div class="toolkitSettings"></div>
+                <button is="emby-button" type="submit" class="raised button-submit block" disabled>Save</button>
+            </form>
         </div>
-        <script type="text/javascript">
-            (function () {
-                const pluginId = '886bc3d5-31bb-4dcb-8fbd-45e5caf9e05d';
-                const page = document.querySelector('#tagEditorConfigurationPage');
-                const form = page.querySelector('.configForm');
-                const checkbox = page.querySelector('#showPopularTags');
-
-                page.addEventListener('pageshow', function () {
-                    Dashboard.showLoadingMsg();
-                    ApiClient.getPluginConfiguration(pluginId)
-                        .then(config => { checkbox.checked = Boolean(config.ShowPopularTags); })
-                        .catch(() => Dashboard.alert({
-                            title: 'Settings unavailable',
-                            message: 'The plugin settings could not be loaded.'
-                        }))
-                        .finally(() => Dashboard.hideLoadingMsg());
-                });
-
-                form.addEventListener('submit', function (event) {
-                    event.preventDefault();
-                    Dashboard.showLoadingMsg();
-                    ApiClient.getPluginConfiguration(pluginId)
-                        .then(config => {
-                            config.ShowPopularTags = checkbox.checked;
-                            return ApiClient.updatePluginConfiguration(pluginId, config);
-                        })
-                        .then(Dashboard.processPluginConfigurationUpdateResult)
-                        .catch(() => Dashboard.alert({
-                            title: 'Settings could not be saved',
-                            message: 'Check the server connection and try again.'
-                        }))
-                        .finally(() => Dashboard.hideLoadingMsg());
-                });
-            }());
-        </script>
     </div>
+    <script type="text/javascript">
+    (function () {
+        const pluginId = '886bc3d5-31bb-4dcb-8fbd-45e5caf9e05d';
+        const page = document.querySelector('#tagEditorConfigurationPage');
+        const form = page.querySelector('form');
+        const save = form.querySelector('button');
+        // Static labels only. Configuration values are assigned as DOM properties.
+        const groups = [
+            ['Advanced tag combinations', 'Find titles on the home page using include and exclude filters.', [
+                ['EnableCombinations', 'Enable tag search'],
+                ['MatchAllByDefault', 'Match all included tags by default'],
+                ['AllowSavedSearches', 'Allow saving searches'],
+                ['ResultsPerPage', 'Results per page', 5, 100]
+            ]],
+            ['Smart suggestions', 'Rank tags from similar items by shared tags and optionally by genre. Typing autocomplete works independently.', [
+                ['EnableSmartSuggestions', 'Suggest tags in the editor'],
+                ['UseGenres', 'Include shared genres'],
+                ['UseRecentTags', 'Include recently added tags'],
+                ['SuggestionLimit', 'Maximum suggestions', 1, 16]
+            ]],
+            ['Tag management', 'Administrators can preview changes across their libraries. Tags used for parental controls are protected.', [
+                ['EnableManagement', 'Enable the tag directory'],
+                ['AllowRemoval', 'Allow removing a tag across matching items'],
+                ['AllowRename', 'Allow renaming and merging tags'],
+                ['RareThreshold', 'Flag tags used on this many items or fewer', 1, 1000]
+            ]],
+            ['Bulk editing', 'Select individual titles or all filtered results in Manage tags. This works independently of the tag directory.', [
+                ['EnableBulk', 'Allow administrators to edit selected titles'],
+                ['BulkAllowRemoval', 'Allow removal from selected titles'],
+                ['BatchSize', 'Items per request for all dashboard changes', 1, 100],
+                ['UndoDepth', 'Dashboard changes kept in memory for undo (0 disables)', 0, 20]
+            ]],
+            ['Home page', 'Counts reflect titles accessible to the signed-in viewer. Trending compares the last two groups of recently played videos.', [
+                ['ShowPopularTags', 'Popular tags'],
+                ['PopularOrder', 'Popular row order', ['Popularity', 'Alphabetical', 'Random']],
+                ['ShowFavoriteTags', 'Favorite tags and pinning'],
+                ['ShowRecentTags', 'Tags on recent additions'],
+                ['RecentDays', 'Days of new additions', 1, 365],
+                ['ShowTrendingTags', 'Trending tags'],
+                ['TrendingWindow', 'Videos per comparison group', 5, 100],
+                ['ShowRandomTags', 'Discover random tags'],
+                ['ShowCounts', 'Show item counts'],
+                ['HomeLimit', 'Maximum tags per row', 1, 60],
+                ['MinimumCount', 'Minimum items per tag', 1, 100000],
+                ['ExcludedTags', 'Hide from home rows (comma separated)', 'text']
+            ]]
+        ];
+        function field([name, label, kind, max]) {
+            if (!kind) return '<label class="checkboxContainer"><input is="emby-checkbox" type="checkbox" name="' + name + '"><span>' + label + '</span></label>';
+            const control = Array.isArray(kind)
+                ? '<select is="emby-select" label="' + label + '" name="' + name + '">' + kind.map(v => '<option>' + v + '</option>').join('') + '</select>'
+                : '<input is="emby-input" label="' + label + '" name="' + name + '" ' + (max ? 'type="number" required min="' + kind + '" max="' + max + '"' : 'type="text"') + '>';
+            return '<div class="inputContainer">' + control + '</div>';
+        }
+        form.querySelector('.toolkitSettings').innerHTML = groups.map(([title, help, fields]) =>
+            '<h2>' + title + '</h2><p>' + help + '</p>' + fields.map(field).join('')).join('');
+        const fields = form.querySelectorAll('[name]');
+        page.addEventListener('pageshow', async () => {
+            save.disabled = true;
+            Dashboard.showLoadingMsg();
+            try {
+                const config = await ApiClient.getPluginConfiguration(pluginId);
+                fields.forEach(el => {
+                    if (el.type === 'checkbox') el.checked = Boolean(config[el.name]);
+                    else el.value = config[el.name] ?? '';
+                });
+                save.disabled = false;
+            } catch {
+                Dashboard.alert({ title: 'Settings unavailable', message: 'Unable to load Tag Toolkit settings.' });
+            } finally { Dashboard.hideLoadingMsg(); }
+        });
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (save.disabled) return;
+            save.disabled = true;
+            Dashboard.showLoadingMsg();
+            try {
+                const config = await ApiClient.getPluginConfiguration(pluginId);
+                fields.forEach(el => {
+                    config[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? el.valueAsNumber : el.value;
+                });
+                Dashboard.processPluginConfigurationUpdateResult(await ApiClient.updatePluginConfiguration(pluginId, config));
+            } catch {
+                Dashboard.alert({ title: 'Save failed', message: 'Check your connection and try again.' });
+            } finally { Dashboard.hideLoadingMsg(); save.disabled = false; }
+        });
+    }());
+    </script>
+</div>
 </body>
 </html>

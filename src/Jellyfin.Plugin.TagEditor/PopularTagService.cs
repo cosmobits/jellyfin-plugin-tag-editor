@@ -1,73 +1,112 @@
-using System.Collections.Concurrent;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.TagEditor.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 
 namespace Jellyfin.Plugin.TagEditor;
 
 public sealed class PopularTagService(ILibraryManager libraryManager)
 {
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(10);
-    private const int ResultLimit = 12;
-    private readonly ConcurrentDictionary<Guid, CachedTags> _cache = new();
+    private static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
 
-    public IReadOnlyList<PopularTag> GetPopularTags(User user)
+    public IReadOnlyList<BaseItem> Library(User user, bool videosOnly = false, int recentPlays = 0)
     {
-        if (_cache.TryGetValue(user.Id, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
-        {
-            return cached.Tags;
-        }
-
         var root = libraryManager.GetParentItem(null, user.Id) as Folder;
-        if (root is null)
-        {
-            return Array.Empty<PopularTag>();
-        }
-
+        if (root is null) return [];
         var query = new InternalItemsQuery(user)
         {
             Recursive = true,
-            IsFolder = false,
+            IncludeItemTypes = videosOnly
+                ? [BaseItemKind.Movie, BaseItemKind.Video, BaseItemKind.MusicVideo, BaseItemKind.Episode]
+                : [BaseItemKind.Movie, BaseItemKind.Video, BaseItemKind.MusicVideo, BaseItemKind.Episode, BaseItemKind.Series, BaseItemKind.MusicAlbum],
             EnableTotalRecordCount = false,
             DtoOptions = new DtoOptions
             {
-                Fields = [ItemFields.Tags],
+                Fields = [ItemFields.Tags, ItemFields.Genres],
                 EnableImages = false,
                 EnableUserData = false
             }
         };
-
-        var counts = new Dictionary<string, (string Name, int Count)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in root.GetItemList(query))
+        if (recentPlays > 0)
         {
-            foreach (var tag in item.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase))
+            query.IsPlayed = true;
+            query.OrderBy = [(ItemSortBy.DatePlayed, SortOrder.Descending)];
+            query.Limit = recentPlays;
+        }
+
+        return root.GetItemList(query);
+    }
+
+    private static Dictionary<string, int> Counts(IEnumerable<BaseItem> items) =>
+        items.SelectMany(i => i.Tags.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(IgnoreCase))
+            .GroupBy(t => t, IgnoreCase).ToDictionary(g => g.Key, g => g.Count(), IgnoreCase);
+
+    public HomeTags Home(User user, PluginConfiguration config)
+    {
+        if (!(config.ShowPopularTags || config.ShowFavoriteTags || config.ShowRecentTags || config.ShowTrendingTags || config.ShowRandomTags))
+            return new HomeTags([], [], [], [], []);
+
+        var items = Library(user);
+        var excluded = config.ExcludedTags.Split([',', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(IgnoreCase);
+        var counts = Counts(items).Where(p => p.Value >= config.MinimumCount && !excluded.Contains(p.Key))
+            .ToDictionary(p => p.Key, p => p.Value, IgnoreCase);
+        var limit = Math.Clamp(config.HomeLimit, 1, 60);
+        PopularTag[] Top(Dictionary<string, int> source, string order = "Popularity")
+        {
+            var eligible = source.Where(p => counts.ContainsKey(p.Key) && p.Value > 0);
+            var sorted = order switch
             {
-                if (counts.TryGetValue(tag, out var current))
-                {
-                    counts[tag] = (current.Name, current.Count + 1);
-                }
-                else
-                {
-                    counts[tag] = (tag, 1);
-                }
+                "Alphabetical" => eligible.OrderBy(p => p.Key, IgnoreCase),
+                "Random" => eligible.OrderBy(_ => Random.Shared.Next()),
+                _ => eligible.OrderByDescending(p => p.Value).ThenBy(p => p.Key, IgnoreCase)
+            };
+            return sorted.Take(limit).Select(p => new PopularTag(p.Key, counts[p.Key])).ToArray();
+        }
+
+        PopularTag[] trending = [];
+        if (config.ShowTrendingTags)
+        {
+            var window = Math.Clamp(config.TrendingWindow, 5, 100);
+            var plays = Library(user, true, window * 2);
+            var previous = Counts(plays.Skip(window));
+            var growth = Counts(plays.Take(window)).ToDictionary(p => p.Key, p => p.Value - previous.GetValueOrDefault(p.Key), IgnoreCase);
+            trending = Top(growth);
+        }
+
+        return new HomeTags(
+            config.ShowPopularTags ? Top(counts, config.PopularOrder) : [],
+            config.ShowFavoriteTags ? counts.Select(p => new PopularTag(p.Key, p.Value)).OrderBy(t => t.Name, IgnoreCase).ToArray() : [],
+            config.ShowRecentTags ? Top(Counts(items.Where(i => i.DateCreated >= DateTime.UtcNow.AddDays(-Math.Clamp(config.RecentDays, 1, 365))))) : [],
+            trending,
+            config.ShowRandomTags ? Top(counts, "Random") : []);
+    }
+
+    public static string[] Suggest(IEnumerable<BaseItem> library, BaseItem item, PluginConfiguration config)
+    {
+        var current = item.Tags.ToHashSet(IgnoreCase);
+        var genres = item.Genres.ToHashSet(IgnoreCase);
+        var scores = new Dictionary<string, int>(IgnoreCase);
+        foreach (var other in library)
+        {
+            if (other.Id == item.Id) continue;
+            var score = 3 * other.Tags.Count(current.Contains);
+            if (config.UseGenres) score += other.Genres.Count(genres.Contains);
+            if (score == 0) continue;
+            foreach (var tag in other.Tags.Distinct(IgnoreCase))
+            {
+                if (!current.Contains(tag) && !string.IsNullOrWhiteSpace(tag))
+                    scores[tag] = scores.GetValueOrDefault(tag) + score;
             }
         }
 
-        var result = counts.Values
-            .OrderByDescending(tag => tag.Count)
-            .ThenBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
-            .Take(ResultLimit)
-            .Select(tag => new PopularTag(tag.Name, tag.Count))
-            .ToArray();
-
-        _cache[user.Id] = new CachedTags(DateTimeOffset.UtcNow.Add(CacheDuration), result);
-        return result;
+        return scores.OrderByDescending(p => p.Value).ThenBy(p => p.Key, IgnoreCase)
+            .Take(Math.Clamp(config.SuggestionLimit, 1, 16)).Select(p => p.Key).ToArray();
     }
-
-    private sealed record CachedTags(DateTimeOffset ExpiresAt, IReadOnlyList<PopularTag> Tags);
 }
 
 public sealed record PopularTag(string Name, int Count);
+public sealed record HomeTags(PopularTag[] Popular, PopularTag[] Available, PopularTag[] Recent, PopularTag[] Trending, PopularTag[] Random);

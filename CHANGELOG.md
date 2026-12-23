@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0.0
+
+- Add include/exclude searches, saved combinations, and personalized home rows.
+- Add smart suggestions, keyboard autocomplete, comma help and inline editing.
+- Add an administrator tag directory with exact removal, rename, merge, duplicate detection and bulk selection.
+- Preview and undo edits, protect parental-control tags and configure features independently.
+
 ## 1.1.0.0
 
 - Add a native plugin settings page.
