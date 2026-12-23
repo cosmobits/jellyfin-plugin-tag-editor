@@ -102,3 +102,29 @@
     .jft-home-actions .jft-button { font-size: .84em; padding-inline: .55em; }
     .jft-dialog h3 { flex-basis: 100%; }
 }
+
+/* Use Jellyfin's field width and leave its results alone until a tag is selected. */
+.jft-profile { width: 100%; text-align: start; cursor: pointer; }
+button.jft-profile:not([role=menuitem]) {
+    display: block; margin: 0; padding: 0; border: 0; font: inherit; background: transparent; color: inherit;
+}
+button.jft-profile:not([role=menuitem]):is(:hover, :focus-visible) { background: #80808026; }
+.jft-profile .material-icons { font-size: 1.4rem; }
+.jft-profile[role=menuitem] { display: flex; align-items: center; border: 0; background: transparent; color: inherit; }
+.jft-profile[role=menuitem]:is(:focus-visible, :hover) { background: #ffffff13; }
+.jft-profile[role=menuitem] > :first-child { display: flex; min-width: 2.25rem; }
+.searchFieldsInner .jft-toggle { flex-shrink: 0; align-self: flex-end; margin-bottom: .1em; margin-inline-start: .75em; border-radius: 2em; }
+.jft-toggle[aria-expanded=true] { background: #9ae2ff; color: #072633; }
+.jft-search { max-width: 60em; margin: 1rem auto 0; padding-bottom: 1rem; }
+.jft-search input, .jft-search select {
+    font: inherit; color: inherit; background: #ffffff10; border: 1px solid #ffffff25;
+    border-radius: .65rem; min-height: 2.35rem; padding: .42rem .8rem; max-width: 100%; box-sizing: border-box;
+}
+.jft-search input { flex: 1 1 12rem; min-width: 0; }
+.jft-search select option { background: #202327; color: #eee; }
+.jft-search :focus-visible { outline: 2px solid #67d3ff; outline-offset: 1px; }
+#searchPage.jft-filtered > :is(.searchResults, .searchSuggestions, .noItemsMessage) { display: none !important; }
+@media (max-width: 38rem) {
+    .searchFieldsInner:has(.jft-toggle) .inputContainer { min-width: 0; }
+    .searchFieldsInner .jft-toggle { font-size: .82em; }
+}

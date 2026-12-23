@@ -26,7 +26,7 @@ public sealed class TagEditorHomeController(IUserManager users, PopularTagServic
         var c = configuration();
         return Ok(new
         {
-            c.EnableCombinations, c.MatchAllByDefault, c.AllowSavedSearches, c.ResultsPerPage,
+            c.EnableCombinations, c.ShowSearchFilters, c.MatchAllByDefault, c.AllowSavedSearches, c.ResultsPerPage,
             c.EnableManagement, c.AllowRemoval, c.AllowRename, c.RareThreshold, c.EnableBulk, c.BulkAllowRemoval, c.BatchSize, c.UndoDepth,
             c.ShowPopularTags, c.ShowFavoriteTags, c.ShowRecentTags, c.ShowRandomTags, c.ShowTrendingTags, c.HomeLimit, c.ShowCounts
         });
@@ -65,7 +65,16 @@ public sealed class TagEditorHomeController(IUserManager users, PopularTagServic
         return Ok(new { Names = PopularTagService.Suggest(items, item, c), c.UseRecentTags, c.SuggestionLimit });
     }
 
-    private HashSet<string> ProtectedTags() => users.Users.SelectMany(u =>
+    // Jellyfin 10.11 changed IUserManager.Users into GetUsers(). Bind to the
+    // runtime interface so the same plugin works on both sides of that change.
+    // Never assume that no tags are protected if enumeration is unavailable.
+    private static readonly Lazy<Func<IUserManager, IEnumerable<User>>> ReadUsers = new(() =>
+        (typeof(IUserManager).GetMethod("GetUsers", Type.EmptyTypes)
+            ?? typeof(IUserManager).GetProperty("Users")?.GetMethod
+            ?? throw new NotSupportedException("Cannot read Jellyfin tag restrictions."))
+        .CreateDelegate<Func<IUserManager, IEnumerable<User>>>());
+
+    private HashSet<string> ProtectedTags() => ReadUsers.Value(users).SelectMany(u =>
         u.GetPreferenceValues<string>(PreferenceKind.AllowedTags).Concat(u.GetPreferenceValues<string>(PreferenceKind.BlockedTags)))
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 

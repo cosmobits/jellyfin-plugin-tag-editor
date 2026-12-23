@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1.0
+
+- Restore Manage tags and bulk editing on servers using the newer user enumeration API. Keep parental-control checks in place.
+- Move Find by tags to the avatar menu or the user settings page.
+- Filter Search by tag combinations, alone or alongside a text query. Add a separate Search page setting.
+- Distinguish server errors from permission failures when loading a library.
+
 ## 1.2.0.0
 
 - Add include/exclude searches, saved combinations, and personalized home rows.

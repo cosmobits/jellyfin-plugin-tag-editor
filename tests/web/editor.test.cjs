@@ -234,7 +234,7 @@ test('popular tags use Jellyfin page gutters and preserve filtered links and cou
 function toolkitHome(t, settings = {}) {
     const { window, state } = setup(t);
     const doc = window.document;
-    doc.body.innerHTML = '<div class="homePage"><div class="homeSectionsContainer"></div></div>';
+    doc.body.innerHTML = '<div class="homePage"><div class="homeSectionsContainer"></div></div><div id="app-user-menu"><div role="menu"><a href="#/mypreferencesmenu">Settings</a></div></div>';
     window.location.hash = '#/home';
     window.ApiClient.serverId = () => 'server';
     const items = [
@@ -257,7 +257,7 @@ function toolkitHome(t, settings = {}) {
         state.calls.push(data);
         return data.Items.map(item => ({ Id: item.Id, Status: item.Id === state.fail ? 'Conflict' : 'Updated' }));
     };
-    const find = label => [...doc.querySelectorAll('button')].find(b => b.textContent === label);
+    const find = label => [...doc.querySelectorAll('button')].find(b => b.textContent === label || b.getAttribute('aria-label') === label);
     const click = async label => { await until(() => find(label)); find(label).click(); };
     return { state, doc, click, find, window };
 }
@@ -361,4 +361,71 @@ test('settings load and save each feature independently and preserve unrelated o
     assert.equal(updated.ShowPopularTags, true);
     assert.equal(updated.HomeLimit, 24);
     assert.equal(updated.FutureOption, 123);
+});
+
+test('profile dropdown opens the finder outside Home without duplicating menu entries', async t => {
+    const { doc, click, window } = toolkitHome(t);
+    await until(() => doc.querySelector('.jft-profile'));
+    assert.doesNotMatch(doc.querySelector('.homePage').textContent, /Find by tags/);
+    window.location.hash = '#/movies';
+    await until(() => !doc.querySelector('.jfte-tag-editor__popular'));
+    await click('Find by tags');
+    await click('+ Drama');
+    assert.equal(doc.querySelectorAll('.jft-result').length, 1);
+    assert.equal(doc.querySelectorAll('#app-user-menu .jft-profile').length, 1);
+    window.location.hash = '#/mypreferencesmenu';
+    doc.body.innerHTML = '<div class="page"><a href="#/userprofile?userId=1">Profile</a></div>';
+    await until(() => doc.querySelector('.page .jft-profile'));
+});
+
+function showSearch(window, doc) {
+    window.location.hash = '#/search?parentId=library';
+    doc.body.innerHTML = '<div id="searchPage"><div class="searchFields"><div class="searchFieldsInner"><input id="searchTextInput"></div></div><div class="searchResults">Original</div></div>';
+    return doc.querySelector('#searchTextInput');
+}
+
+test('Search works with tags alone and with native text results, ignoring stale responses', async t => {
+    const { doc, click, window } = toolkitHome(t);
+    const requests = [];
+    window.ApiClient.getItems = (user, query) => new Promise(resolve => requests.push({ user, query, resolve }));
+    const native = showSearch(window, doc);
+    await click('Filter by tags');
+    await click('+ Space');
+    await until(() => requests.length === 1);
+    assert.equal(requests[0].query.ParentId, 'library');
+    requests[0].resolve({ Items: [{ Id: 'a' }, { Id: 'b' }, { Id: 'c' }] });
+    await until(() => doc.querySelectorAll('.jft-result').length === 2);
+    for (const value of ['Film A', 'Film C']) {
+        native.value = value;
+        native.dispatchEvent(new window.Event('input'));
+        await until(() => requests.at(-1).query.SearchTerm === value);
+    }
+    requests[2].resolve({ Items: [{ Id: 'c' }] });
+    await until(() => doc.querySelector('.jft-result'));
+    requests[1].resolve({ Items: [{ Id: 'a' }] });
+    await delay(20);
+    assert.match(doc.querySelector('.jft-result').textContent, /Film C/);
+    await click('Clear tags');
+    assert.equal(doc.querySelector('.jft-filtered'), null);
+    assert.equal(native.value, 'Film C');
+    assert.equal(doc.querySelector('.searchResults').textContent, 'Original');
+    await click('Filter by tags');
+    assert.ok(doc.querySelector('.jft-search').hidden);
+});
+
+test('Search filter setting is independent of the profile finder', async t => {
+    const { doc, window } = toolkitHome(t, { ShowSearchFilters: false });
+    await until(() => doc.querySelector('.jft-profile'));
+    showSearch(window, doc);
+    await delay(200);
+    assert.equal(doc.querySelector('.jft-toggle'), null);
+});
+
+test('management distinguishes server errors from permission errors', async t => {
+    const { doc, window, click } = toolkitHome(t);
+    await until(() => doc.querySelector('.jfte-tag-editor__popular'));
+    window.ApiClient.getJSON = async () => { throw { status: 500 }; };
+    await click('Manage tags');
+    await until(() => doc.querySelector('.jft-body').textContent.includes('server log'));
+    assert.doesNotMatch(doc.querySelector('.jft-body').textContent, /permission/);
 });

@@ -8,7 +8,8 @@ The plugin loads its own web UI automatically. It does not require a JavaScript 
 
 Go to **Dashboard → Plugins → Tag Toolkit → Settings** and refresh Jellyfin Web after saving. Search, smart suggestions, tag management and bulk editing are enabled by default. Each can be disabled independently. Home rows are opt-in.
 
-- **Find by tags** appears on Home. Use + to include, − to exclude, then choose **Match all** or **Match any**. Exclusions always win. Name a search to save and reopen it. Settings control the default match mode, saved searches and page size.
+- **Find by tags** is in the profile dropdown. On clients where the avatar opens Settings, look just below Profile. Use + to include, − to exclude, then choose **Match all** or **Match any**. Exclusions always win. Name a search to save and reopen it. Settings control the default match mode, saved searches and page size.
+- **Filter by tags** on Search combines tag filters with the text in Jellyfin's search box. Leave that box empty to search by tags alone. **Clear tags** restores the original results without clearing your text. The Search page control can be disabled separately under **Advanced tag combinations**.
 - **Suggested tags** appear in the item editor. Shared tags carry three times the weight of shared genres. Choose whether to include genres and recent additions, and set a suggestion limit. Suggestions use local library metadata and require no external service.
 - **Home rows** include popular, favorite, recently added, trending and random tags. Choose which to display and set limits, minimum usage, count visibility and exclusions. Use **Choose favorites** on Home to pin tags. Recent tags rank by number of newly added items within the configured period. Trending compares tag counts in two consecutive groups of videos sorted by the user's last play date. Row badges show total visible item counts.
 - Favorites, recent tag choices and saved searches are scoped to this browser, server and account. Clearing site data removes them.
@@ -28,7 +29,7 @@ Dashboard operations protect tags used by parental controls. Writes check each i
 
 - Jellyfin Server **10.11.x**, with its bundled Jellyfin Web client.
 - Signed-in viewers can search their accessible titles. Editing and the management dashboard require administrator privileges.
-- The first release targets ABI `10.11.0.0` and .NET 9. It does not claim compatibility with Jellyfin 10.10, 12, or 13.
+- The plugin targets ABI `10.11.0.0` and .NET 9. Search, profile navigation, tag management and undo were also tested on Jellyfin 12.4.
 - The button is a Jellyfin Web feature. Native TV/mobile clients and separately hosted web clients do not automatically receive the button.
 - Standard Jellyfin base URLs and gzip/Brotli responses are supported.
 
@@ -50,7 +51,7 @@ Type to see matching library tags. Click a suggestion or use the arrow keys and 
 ## Install a local build
 
 1. Build the package with the command below, or use the prepared ZIP in `artifacts/`.
-2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.0.0` inside its **data directory's `plugins` folder**.
+2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.1.0` inside its **data directory's `plugins` folder**.
 3. Extract `Jellyfin.Plugin.TagEditor.dll` from the ZIP directly into that folder.
 4. Start Jellyfin and refresh the browser. The plugin should appear in **Dashboard → Plugins**.
 

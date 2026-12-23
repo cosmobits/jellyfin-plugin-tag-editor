@@ -1,5 +1,5 @@
 // Shared by the home page and the item editor. Delivered inside the client asset closure.
-function createTagToolkit(homeContext) {
+function createTagToolkit(session) {
     'use strict';
     let modal;
     let history = [];
@@ -67,7 +67,13 @@ function createTagToolkit(homeContext) {
     function reset(session) {
         modal?.remove();
         modal = null;
-        if (owner !== session) history = [];
+        searchPanel?.remove();
+        searchPanel = null;
+        if (owner !== session) {
+            history = [];
+            settings = undefined;
+            document.querySelectorAll('.jft-profile').forEach(entry => entry.remove());
+        }
         owner = session;
     }
 
@@ -94,7 +100,7 @@ function createTagToolkit(homeContext) {
     }
 
     async function loadHome(ctx) {
-        const config = await get(ctx, 'Settings');
+        const config = await configuration(ctx);
         const admin = (config.EnableManagement || config.EnableBulk)
             && (await ctx.api.getCurrentUser()).Policy?.IsAdministrator;
         const rows = config.ShowPopularTags || config.ShowFavoriteTags || config.ShowRecentTags
@@ -107,7 +113,6 @@ function createTagToolkit(homeContext) {
         const { config, admin, data } = state;
         const actions = row();
         const available = (data.Available || []).map(fields);
-        if (config.EnableCombinations) actions.append(button('Find by tags', () => open(ctx, config, false)));
         if (admin) actions.append(button('Manage tags', () => open(ctx, config, true)));
         if (config.ShowFavoriteTags && !data.unavailable) actions.append(button('Choose favorites', () => {
             const dialog = show('Favorite tags');
@@ -196,23 +201,167 @@ function createTagToolkit(homeContext) {
         return tags;
     }
 
+    let settings;
+    let navigationKey;
+    let searchPanel;
+
+    function configuration(ctx) {
+        settings ??= get(ctx, 'Settings').catch(error => {
+            if (owner === ctx.session) settings = undefined;
+            throw error;
+        });
+        return settings;
+    }
+
+    // Support both the avatar dropdown and clients where the avatar opens Preferences.
+    function profileEntry(ctx, config, anchor, menu) {
+        if (!anchor || anchor.parentElement.querySelector('.jft-profile')) return;
+        const entry = button('Find by tags', () => {
+            if (menu) {
+                const backdrop = menu.closest('.MuiModal-root, #app-user-menu')?.querySelector('.MuiBackdrop-root');
+                if (backdrop) backdrop.click();
+                else menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            }
+            open(ctx, config, false);
+        }, anchor.className + ' jft-profile');
+        entry.setAttribute('aria-label', 'Find by tags');
+        if (menu) {
+            entry.setAttribute('role', 'menuitem');
+            entry.tabIndex = -1;
+            const icon = anchor.querySelector('.MuiListItemIcon-root')?.cloneNode(false) || element('span');
+            const label = anchor.querySelector('.MuiListItemText-root')?.cloneNode(false) || element('span');
+            icon.append(element('span', 'label', 'material-icons'));
+            icon.setAttribute('aria-hidden', 'true');
+            label.textContent = 'Find by tags';
+            entry.replaceChildren(icon, label);
+        } else {
+            const icon = element('span', 'label', 'material-icons listItemIcon listItemIcon-transparent');
+            icon.setAttribute('aria-hidden', 'true');
+            const item = element('div', undefined, 'listItem');
+            item.append(icon, element('div', 'Find by tags', 'listItemBody'));
+            entry.replaceChildren(item);
+        }
+        anchor.after(entry);
+    }
+
+    function attachSearch(ctx, config, native, parentId) {
+        const page = native.closest('#searchPage');
+        const host = native.closest('.searchFields');
+        const inner = host?.querySelector('.searchFieldsInner');
+        if (!inner) return;
+        const panel = element('div', undefined, 'jft-search jft-body');
+        panel.id = 'jft-search-panel';
+        const toggle = button('Filter by tags', async () => {
+            if (!panel.hidden) {
+                close();
+                return;
+            }
+            panel.hidden = false;
+            toggle.setAttribute('aria-expanded', 'true');
+            panel.textContent = 'Loading tags…';
+            const revision = ++request;
+            try {
+                const items = await get(ctx, 'Catalog');
+                if (request !== revision || !panel.isConnected) return;
+                panel.replaceChildren();
+                refresh = searchLibrary(ctx, config, panel, items, { native, page, parentId });
+            } catch (error) {
+                if (revision === request) showError(panel, error);
+            }
+        }, 'jft-button jft-toggle');
+        toggle.setAttribute('aria-controls', panel.id);
+        let request = 0;
+        let refresh;
+        let timer;
+        let previous = native.value;
+        function changed() {
+            if (native.value === previous) return;
+            previous = native.value;
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => refresh?.(), 250);
+        }
+        function close() {
+            request++;
+            refresh = null;
+            window.clearTimeout(timer);
+            panel.replaceChildren();
+            panel.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+            page.classList.remove('jft-filtered');
+        }
+        close();
+        inner.append(toggle);
+        host.append(panel);
+        native.addEventListener('input', changed);
+        return {
+            native, parentId, changed,
+            remove() {
+                close();
+                native.removeEventListener('input', changed);
+                panel.remove();
+                toggle.remove();
+            }
+        };
+    }
+
+    async function sync(ctx, route) {
+        const path = route.path.toLowerCase();
+        if (owner !== ctx?.session || navigationKey !== path) {
+            reset(ctx?.session);
+            navigationKey = path;
+        }
+        if (!ctx) return;
+        const menu = document.querySelector('#app-user-menu [role="menu"], [role="menu"]#app-user-menu');
+        const profile = path.endsWith('mypreferencesmenu') && document.querySelector('.page:not(.hide) a[href*="userprofile"]');
+        const native = /(^|\/)search\/?$/.test(path) && document.querySelector('#searchPage:not(.hide) #searchTextInput');
+        const parentId = new URLSearchParams(route.query).get('parentId');
+        if (searchPanel && (searchPanel.native !== native || searchPanel.parentId !== parentId)) {
+            searchPanel.remove();
+            searchPanel = null;
+        }
+        if (!menu && !profile && !native) return;
+        try {
+            const config = await configuration(ctx);
+            if (!config.EnableCombinations || owner !== ctx.session || navigationKey !== path) return;
+            if (menu?.isConnected) profileEntry(ctx, config, menu.querySelector('a[href*="mypreferencesmenu"]') || menu.querySelector('[role=menuitem]'), menu);
+            if (profile?.isConnected) profileEntry(ctx, config, profile);
+            if (native?.isConnected && config.ShowSearchFilters !== false) {
+                searchPanel ??= attachSearch(ctx, config, native, parentId);
+                searchPanel?.changed();
+            }
+        } catch (error) {
+            console.debug('[Tag Toolkit] Could not load navigation.', error);
+        }
+    }
+
+    function showError(body, error) {
+        const status = error?.status || error?.statusCode;
+        const message = status === 401 ? 'Sign in again to load tags.'
+            : status === 403 ? 'This account does not have permission to load these tags.'
+            : status === 404 ? 'Tag search or management is disabled or unavailable.'
+            : status >= 500 ? 'Jellyfin could not load the tags. Check the server log for TagEditor errors.'
+            : 'Could not display the library. Close and retry, or check the browser console.';
+        body.textContent = message;
+        console.warn('[Tag Toolkit] Library load failed', status || error?.message);
+    }
+
     async function open(ctx, config, manage) {
         const dialog = show(manage ? 'Manage tags' : 'Find by tags');
         const body = element('div', 'Loading library…', 'jft-body');
         dialog.append(body);
         try {
             const result = await get(ctx, manage ? 'Management' : 'Catalog');
-            if (!dialog.isConnected || homeContext()?.session !== ctx.session) return;
+            if (!dialog.isConnected || session()?.session !== ctx.session) return;
             const items = (manage ? result.Items.map(fields) : result).sort((a, b) => a.Name.localeCompare(b.Name));
             body.replaceChildren();
             if (manage) dashboard(ctx, config, dialog, body, items, result.Protected.map(lower));
             else searchLibrary(ctx, config, body, items);
-        } catch {
-            body.textContent = 'Could not load the library. Check your permissions and refresh the page.';
+        } catch (error) {
+            showError(body, error);
         }
     }
 
-    function searchLibrary(ctx, config, body, items) {
+    function searchLibrary(ctx, config, body, items, inline) {
         const names = distinct([...indexTags(items).keys()]).sort((a, b) => a.localeCompare(b));
         const include = new Set();
         const exclude = new Set();
@@ -222,6 +371,7 @@ function createTagToolkit(homeContext) {
         const selected = row();
         const suggestions = element('div', undefined, 'jft-options');
         const list = element('div', undefined, 'jft-list');
+        list.setAttribute('aria-live', 'polite');
         const saved = row();
         const save = button('Save search', () => {
             const name = window.prompt('Name this search')?.trim();
@@ -261,10 +411,44 @@ function createTagToolkit(homeContext) {
                 return row(yes, no);
             }));
         }
-        function results() {
+        let sequence = 0;
+        let lastQuery;
+        let matchingIds;
+        async function results() {
+            const run = ++sequence;
             const required = [...include].map(lower);
             const blocked = [...exclude].map(lower);
-            const found = items.filter(item => {
+            let scope = items;
+            if (inline) {
+                const active = Boolean(required.length || blocked.length);
+                inline.page.classList.toggle('jft-filtered', active);
+                list.replaceChildren();
+                if (!active) return;
+                const query = inline.native.value.trim();
+                if (query || inline.parentId) {
+                    list.textContent = 'Searching…';
+                    // Let Jellyfin apply its normal text matching and library scope.
+                    if (query !== lastQuery) {
+                        lastQuery = query;
+                        matchingIds = Promise.resolve().then(() => ctx.api.getItems(ctx.userId, {
+                            Recursive: true, SearchTerm: query || undefined, ParentId: inline.parentId || undefined,
+                            IncludeItemTypes: 'Movie,Video,MusicVideo,Episode,Series,MusicAlbum',
+                            EnableImages: false, EnableUserData: false, EnableTotalRecordCount: false
+                        })).then(data => new Set(data.Items.map(i => i.Id.replaceAll('-', ''))));
+                    }
+                    try {
+                        const ids = await matchingIds;
+                        if (run !== sequence || !list.isConnected || inline.native.value.trim() !== query) return;
+                        scope = items.filter(i => ids.has(i.Id.replaceAll('-', '')));
+                    } catch (error) {
+                        if (run !== sequence || !list.isConnected) return;
+                        lastQuery = undefined;
+                        showError(list, error);
+                        return;
+                    }
+                }
+            }
+            const found = scope.filter(item => {
                 const tags = item.Tags.map(lower);
                 return !blocked.some(t => tags.includes(t)) && (!required.length ||
                     required[match.selectedIndex ? 'some' : 'every'](t => tags.includes(t)));
@@ -287,10 +471,23 @@ function createTagToolkit(homeContext) {
             results();
         }
         const tools = row(search, match);
+        if (inline) tools.append(button('Clear tags', () => {
+            include.clear();
+            exclude.clear();
+            search.value = '';
+            update();
+            inline.native.focus();
+        }));
+        search.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || !search.value.trim() || event.isComposing) return;
+            event.preventDefault();
+            suggestions.querySelector('button')?.click();
+        });
         if (config.AllowSavedSearches) { tools.append(save); presets(); }
         body.append(saved, tools, selected, element('small', 'Use + to include a tag or − to exclude it.'), suggestions, list);
         update();
         search.focus();
+        return results;
     }
 
     function dashboard(ctx, config, dialog, body, items, protectedTags) {
@@ -504,14 +701,14 @@ function createTagToolkit(homeContext) {
             const failed = [];
             try {
                 for (let start = 0; start < changes.length && !stop; start += limit) {
-                    if (!dialog.isConnected || homeContext()?.session !== ctx.session) return;
+                    if (!dialog.isConnected || session()?.session !== ctx.session) return;
                     status.textContent = 'Saving ' + start + ' of ' + changes.length + '…';
                     const batch = changes.slice(start, start + limit);
                     const results = await ctx.api.ajax({
                         url: ctx.api.getUrl('TagEditor/Batch'), type: 'POST', dataType: 'json', contentType: 'application/json',
                         data: JSON.stringify({ Operation: operation, Items: batch, Source: source, Target: target })
                     });
-                    if (homeContext()?.session !== ctx.session) return;
+                    if (session()?.session !== ctx.session) return;
                     const outcomes = new Map(results.map(fields).map(r => [r.Id, r.Status]));
                     for (const edit of batch) {
                         processed++;
@@ -550,5 +747,5 @@ function createTagToolkit(homeContext) {
         view(bulkMode);
     }
 
-    return { loadHome, home, smart, reset };
+    return { loadHome, home, smart, reset, sync };
 }

@@ -15,7 +15,7 @@
     let permission;
     let dialogState;
     let opening = false;
-    const toolkit = createTagToolkit(homeContext);
+    const toolkit = createTagToolkit(session);
     let homeKey = '';
     let homePendingKey = '';
     let homeLoadedKey = '';
@@ -162,6 +162,7 @@
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
             refresh();
+            toolkit.sync(session(), route());
             refreshPopularTags();
         }, 80);
     }
@@ -219,7 +220,6 @@
         const ctx = homeContext();
         const key = ctx?.session || '';
         if (homeKey !== key) {
-            toolkit.reset(session()?.session);
             homeKey = key;
             homeLoadedKey = '';
             homePendingKey = '';

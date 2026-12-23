@@ -160,6 +160,17 @@ public sealed class ApiIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task ManagementReportsProtectedTagsToAdmins()
+    {
+        _client.DefaultRequestHeaders.Add("X-Test-Role", "admin");
+        using var response = await _client.GetAsync("/TagEditor/Management");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var data = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("Restricted", data.RootElement.GetProperty("protected")[0].GetString());
+        Assert.Equal("Film", data.RootElement.GetProperty("items")[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task ManagementRequiresElevation()
     {
         _client.DefaultRequestHeaders.Add("X-Test-Role", "viewer");

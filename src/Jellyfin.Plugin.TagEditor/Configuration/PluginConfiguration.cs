@@ -5,6 +5,7 @@ namespace Jellyfin.Plugin.TagEditor.Configuration;
 public sealed class PluginConfiguration : BasePluginConfiguration
 {
     public bool EnableCombinations { get; set; } = true;
+    public bool ShowSearchFilters { get; set; } = true;
     public bool MatchAllByDefault { get; set; } = true;
     public bool AllowSavedSearches { get; set; } = true;
     public int ResultsPerPage { get; set; } = 30;
