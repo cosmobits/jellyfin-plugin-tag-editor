@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.2.1.0",
+        "changelog": "Fix Manage tags on newer Jellyfin servers, move Find by tags to the profile menu and add tag filters to Search.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/cosmobits/jellyfin-plugin-tag-editor/releases/download/v1.2.1.0/jellyfin-plugin-tag-editor_1.2.1.0.zip",
+        "checksum": "674f87ea56faca78dd3636b8d30910b3",
+        "timestamp": "2026-12-23T21:28:09Z"
+      },
+      {
         "version": "1.2.0.0",
         "changelog": "Add saved tag searches, personalized home rows, smart suggestions and an administrator dashboard with bulk editing and undo.",
         "targetAbi": "10.11.0.0",
