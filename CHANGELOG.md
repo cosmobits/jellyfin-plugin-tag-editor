@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3.0
+
+- Show poster rows by media type when you start a search with tags, including in KefinTweaks.
+- Keep tags selected when switching between browsing posters and filtering text search results.
+
 ## 1.2.2.0
 
 - Move Manage tags from Home to the administrator's profile menu.

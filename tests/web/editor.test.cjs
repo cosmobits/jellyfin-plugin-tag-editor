@@ -437,8 +437,12 @@ test('tag-only search stays library scoped and ignores late scope responses afte
     const native = showSearch(window, doc);
     let complete;
     window.ApiClient.getItems = (user, query) => {
-        assert.equal(query.ParentId, 'library');
         assert.equal(query.SearchTerm, undefined);
+        if (query.Ids) {
+            assert.equal(query.Ids, 'a');
+            return Promise.resolve({ Items: [{ Id: 'a', Name: '<Film A>', Type: 'Movie', ImageTags: { Primary: 'poster' } }] });
+        }
+        assert.equal(query.ParentId, 'library');
         return new Promise(resolve => { complete = resolve; });
     };
     await click('Filter by tags');
@@ -448,11 +452,111 @@ test('tag-only search stays library scoped and ignores late scope responses afte
     native.dispatchEvent(new window.Event('input'));
     complete({ Items: [{ Id: 'a' }] });
     await delay(30);
-    assert.equal(doc.querySelector('.jft-result'), null);
+    assert.equal(doc.querySelector('.jft-tag-results'), null);
+    window.ApiClient.getImageUrl = (id, options) => '/Items/' + id + '/Images/' + options.type;
     native.value = '';
     native.dispatchEvent(new window.Event('input'));
-    await until(() => doc.querySelector('.jft-result'));
-    assert.equal(doc.querySelectorAll('.jft-result').length, 1);
+    await until(() => doc.querySelector('.jft-tag-results .card'));
+    assert.equal(doc.querySelectorAll('.card').length, 1);
+    assert.equal(doc.querySelector('.jft-result'), null);
+    assert.equal(doc.querySelector('.jft-search .card'), null);
+    const section = doc.querySelector('#searchPage > .jft-tag-results .verticalSection');
+    assert.equal(section.querySelector('h2').textContent, 'Movies');
+    const card = section.querySelector('[is="emby-itemscontainer"] .card[data-id=a]');
+    assert.equal(card.querySelector('.cardText').textContent, '<Film A>');
+    assert.equal(card.querySelector('film'), null);
+    assert.match(card.querySelector('.cardImageContainer').style.backgroundImage, /Items\/a\/Images\/Primary/);
+    assert.equal(card.querySelector('a').hash, '#/details?id=a&serverId=server');
+    assert.ok(card.querySelector('[data-action=resume]'));
+    await click('Clear tags');
+    assert.equal(doc.querySelector('.jft-tag-results'), null);
+    assert.equal(doc.querySelector('.searchResults').textContent, 'Original');
+});
+
+test('tag-first URLs use KefinTweaks sections, honor the active tab and hand off to text search', async t => {
+    const { doc, window, click } = toolkitHome(t);
+    window.location.hash = '#/search.html?type=videos&tag=Space';
+    doc.body.innerHTML = '<div id="searchPage"><div class="searchFields"><div id="smart-search-wrapper">' +
+        '<input id="searchTextInput"><div class="smart-search-buttons">' +
+        '<button class="smart-search-btn active" id="smart-search-core">Movies/TV</button>' +
+        '<button class="smart-search-btn" id="smart-search-music">Music</button></div></div></div>' +
+        '<div id="smart-search-results"><div class="verticalSection"><a class="card" data-id="b">Film B</a></div></div></div>';
+    const provider = doc.querySelector('#smart-search-results .card');
+    const native = doc.querySelector('#searchTextInput');
+    const sections = [];
+    window.ApiClient.getItems = async (user, query) => {
+        assert.equal(user, 'first-user');
+        assert.equal(query.SearchTerm, undefined);
+        return { Items: [{ Id: query.Ids, Name: query.Ids, ImageTags: { Primary: 'poster' } }] };
+    };
+    window.cardBuilder = {
+        async renderProgressiveSections(host, promises) {
+            const { config, result } = await promises[0];
+            sections.push([config.name, result.data[0].Id, result.data[0].ImageTags.Primary]);
+            const card = doc.createElement('div');
+            card.className = 'card';
+            card.dataset.id = result.data[0].Id;
+            host.append(card);
+        }
+    };
+    const rows = () => doc.querySelectorAll('.jft-tag-results .card').length;
+    await until(() => rows() === 2);
+    assert.deepEqual(sections, [['Movies', 'a', 'poster'], ['TV Shows', 'c', 'poster']]);
+    doc.querySelector('#smart-search-core').classList.remove('active');
+    doc.querySelector('#smart-search-music').classList.add('active');
+    await click('Music');
+    assert.match(window.location.hash, /type=music/);
+    assert.equal(rows(), 0);
+    assert.match(doc.querySelector('.jft-tag-results').textContent, /No results/);
+    native.value = 'party';
+    native.dispatchEvent(new window.Event('input'));
+    assert.equal(doc.querySelector('.jft-tag-results'), null);
+    assert.ok(provider.classList.contains('jft-unmatched'));
+    await click('Clear tags');
+    assert.equal(provider, doc.querySelector('#smart-search-results .card'));
+    assert.equal(provider.classList.contains('jft-unmatched'), false);
+});
+
+test('tag-only rows page through matching IDs without fetching the whole library', async t => {
+    const { doc, window, click } = toolkitHome(t, { ResultsPerPage: 5 });
+    const movies = Array.from({ length: 6 }, (_, i) => ({ Id: String(i), Type: 'Movie', Name: 'Film ' + i, Tags: ['Space'] }));
+    const get = window.ApiClient.getJSON;
+    window.ApiClient.getJSON = url => url.endsWith('/Catalog') ? movies : get(url);
+    const batches = [];
+    window.ApiClient.getItems = async (user, query) => {
+        batches.push(query.Ids);
+        return { Items: query.Ids.split(',').reverse().map(id => movies[id]) };
+    };
+    showSearch(window, doc);
+    window.location.hash = '#/search?tag=Space';
+    await until(() => doc.querySelectorAll('.card').length === 5);
+    assert.equal(doc.querySelector('.card').dataset.id, '0');
+    await click('More Movies');
+    await until(() => doc.querySelector('.card')?.dataset.id === '5');
+    await click('Previous Movies');
+    await until(() => doc.querySelectorAll('.card').length === 5);
+    assert.deepEqual(batches, ['0,1,2,3,4', '5', '0,1,2,3,4']);
+});
+
+test('a slow tag poster fetch cannot overwrite a new search or cleared filters', async t => {
+    const { doc, window, click } = toolkitHome(t);
+    const native = showSearch(window, doc);
+    window.location.hash = '#/search?tag=Drama';
+    const pending = [];
+    window.ApiClient.getItems = () => new Promise(resolve => pending.push(resolve));
+    await until(() => pending.length === 1);
+    native.value = 'film';
+    native.dispatchEvent(new window.Event('input'));
+    native.value = '';
+    native.dispatchEvent(new window.Event('input'));
+    await until(() => pending.length === 2);
+    pending[0]({ Items: [{ Id: 'b', Name: 'Old result' }] });
+    await delay(20);
+    assert.equal(doc.querySelector('.card'), null);
+    await click('Clear tags');
+    pending[1]({ Items: [{ Id: 'b', Name: 'Late result' }] });
+    await delay(20);
+    assert.equal(doc.querySelector('.jft-tag-results, .jft-tags-only, .card'), null);
 });
 
 test('Manage tags only appears for admins and works independently of tag search', async t => {

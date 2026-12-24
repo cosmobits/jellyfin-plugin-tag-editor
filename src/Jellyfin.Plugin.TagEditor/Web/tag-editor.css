@@ -129,6 +129,9 @@ button.jft-profile:not([role=menuitem]):is(:hover, :focus-visible) { background:
 .jft-search.jft-folded { padding-bottom: 0; }
 .jft-search .jft-list { color: inherit; font-size: .94em; }
 .jft-search > .jft-row { justify-content: center; }
+/* Tag rows have no provider query to refresh or configure. */
+.jft-tag-results .section-controls { display: none !important; }
+.jft-tag-results > div > .jft-row { margin-bottom: 1em; }
 /* KefinTweaks stacks the search fields in reverse order. */
 .searchFields:has(#smart-search-wrapper) > .jft-search { order: -1; width: 100%; }
 .jft-search .jft-list:not(:has(*)) { text-align: center; }

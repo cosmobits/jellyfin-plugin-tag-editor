@@ -268,11 +268,17 @@ function createTagToolkit(session, reloadHome) {
         if (searchPath.test(location.hash.split('?')[0])) searchPanel?.restore(pendingFilters);
     }
 
-    function storeFilters(filters) {
+    function searchTab(page) {
+        const tab = page.querySelector('.smart-search-btn.active')?.id.replace('smart-search-', '');
+        return tab === 'core' ? 'videos' : tab;
+    }
+
+    function storeFilters(filters, tab) {
         const [path, query] = location.hash.split('?');
         if (!searchPath.test(path)) return;
         pendingFilters = filters;
         const params = new URLSearchParams(query);
+        if (tab) params.set('type', tab);
         for (const key of ['tag', 'excludeTag', 'tagMatch']) params.delete(key);
         for (const tag of filters.include) params.append('tag', tag);
         for (const tag of filters.exclude) params.append('excludeTag', tag);
@@ -281,7 +287,136 @@ function createTagToolkit(session, reloadHome) {
         if (hash !== location.hash) window.history.replaceState(window.history.state, '', hash);
     }
 
+    // Stock Jellyfin Web keeps cardBuilder private. Use its registered scroller,
+    // items container and item actions, with the same structure as SearchResultsRow.
+    function jellyfinRow(ctx, name, items, shape) {
+        const section = element('div', undefined, 'verticalSection');
+        section.innerHTML = `<h2 class="sectionTitle sectionTitle-cards focuscontainer-x padded-left padded-right"></h2>
+            <div is="emby-scroller" data-horizontal="true" data-centerfocus="card" class="padded-top-focusscale padded-bottom-focusscale">
+                <div is="emby-itemscontainer" class="focuscontainer-x itemsContainer scrollSlider"></div>
+            </div>`;
+        section.querySelector('h2').textContent = name;
+        const slider = section.querySelector('.itemsContainer');
+        items.forEach((item, index) => {
+            const card = element('div', undefined, 'card overflow' + shape + 'Card card-hoverable card-withuserdata');
+            const serverId = ctx.api.serverId();
+            Object.assign(card.dataset, { id: item.Id, serverid: serverId, type: item.Type, index,
+                isfolder: !!item.IsFolder, mediatype: item.MediaType || 'Unknown' });
+            card.innerHTML = `<div class="cardBox cardBox-bottompadded"><div class="cardScalable">
+                <div class="cardPadder"><span class="cardImageIcon material-icons movie" aria-hidden="true"></span></div>
+                <a class="cardImageContainer cardContent itemAction" data-action="link"></a>
+                <div class="cardOverlayContainer itemAction" data-action="link">
+                    <button type="button" is="paper-icon-button-light" class="cardOverlayButton cardOverlayButton-hover itemAction cardOverlayFab-primary" data-action="resume" title="Play">
+                        <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover play_arrow" aria-hidden="true"></span>
+                    </button>
+                    <div class="cardOverlayButton-br flex">
+                        <button type="button" is="emby-playstatebutton" class="cardOverlayButton cardOverlayButton-hover itemAction paper-icon-button-light" data-action="none">
+                            <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover check" aria-hidden="true"></span>
+                        </button>
+                        <button type="button" is="emby-ratingbutton" class="cardOverlayButton cardOverlayButton-hover itemAction paper-icon-button-light" data-action="none">
+                            <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover favorite" aria-hidden="true"></span>
+                        </button>
+                        <button type="button" is="paper-icon-button-light" class="cardOverlayButton cardOverlayButton-hover itemAction" data-action="menu" title="More">
+                            <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover more_vert" aria-hidden="true"></span>
+                        </button>
+                    </div>
+                </div></div>
+                <div class="cardText cardTextCentered cardText-first"><a class="itemAction textActionButton" data-action="link"></a></div></div>`;
+            card.querySelector('.cardPadder').classList.add('cardPadder-overflow' + shape);
+            const image = card.querySelector('.cardImageContainer');
+            const link = card.querySelector('.textActionButton');
+            image.href = link.href = '#/details?' + new URLSearchParams({ id: item.Id, serverId });
+            link.textContent = item.Name;
+            image.setAttribute('aria-label', item.Name);
+            for (const control of card.querySelectorAll('[data-action="none"]')) {
+                Object.assign(control.dataset, { id: item.Id, serverid: serverId, itemtype: item.Type });
+            }
+            card.querySelector('[is="emby-playstatebutton"]').dataset.played = !!item.UserData?.Played;
+            card.querySelector('[is="emby-ratingbutton"]').dataset.isfavorite = !!item.UserData?.IsFavorite;
+            const tag = item.ImageTags?.Primary;
+            if (tag) {
+                const url = ctx.api.getImageUrl(item.Id, { type: 'Primary', tag, maxWidth: 600, quality: 90 });
+                image.style.backgroundImage = 'url("' + url + '")';
+            }
+            const subtitle = item.SeriesName || item.AlbumArtist || item.ProductionYear;
+            if (subtitle) card.firstChild.append(element('div', subtitle, 'cardText cardTextCentered cardText-secondary'));
+            slider.append(card);
+        });
+        return section;
+    }
+
+    const searchGroups = [
+        ['Movie', 'Movies', 'Portrait'], ['Series', 'TV Shows', 'Portrait'],
+        ['Episode', 'Episodes', 'Backdrop'], ['Video', 'Videos', 'Backdrop'],
+        ['MusicAlbum', 'Albums', 'Square'], ['MusicVideo', 'Music Videos', 'Backdrop']
+    ];
+
+    async function renderSearchRow(ctx, host, type, name, shape, cards) {
+        // A static KefinTweaks search section renders the matched items directly.
+        if (window.cardBuilder?.renderProgressiveSections) {
+            const config = {
+                id: 'jft-search-' + type, name, enabled: true, order: 0,
+                items: cards, userConfigurable: false,
+                cardFormat: type === 'Episode' ? 'Thumb' : shape === 'Square' ? 'Square' : null
+            };
+            host.replaceChildren();
+            try {
+                await window.cardBuilder.renderProgressiveSections(host, [
+                    Promise.resolve({ config, result: { data: cards } })
+                ]);
+                if (host.querySelector('.card[data-id]')) return;
+            } catch (error) {
+                console.warn('[Tag Toolkit] Using Jellyfin search controls', error);
+            }
+            if (!host.isConnected) return;
+        }
+        const section = jellyfinRow(ctx, name, cards, shape);
+        host.replaceChildren(section);
+        section.querySelector('[is="emby-scroller"]').scroller?.reload();
+    }
+
+    function tagRows(ctx, root, items, scope, size) {
+        for (const [type, name, shape] of searchGroups) {
+            if (scope !== 'all' && scope !== (type.startsWith('Music') ? 'music' : 'videos')) continue;
+            const group = items.filter(item => item.Type === type);
+            if (!group.length) continue;
+            const host = element('div');
+            root.append(host);
+            async function render(start) {
+                const batch = group.slice(start, start + size);
+                const status = element('div', 'Loading ' + name.toLowerCase() + '…', 'padded-left');
+                host.replaceChildren(status);
+                try {
+                    // The tag catalog is intentionally lightweight. Fetch artwork and
+                    // user data for just the visible batch, without sending a fake query.
+                    const data = await ctx.api.getItems(ctx.userId, {
+                        Ids: batch.map(i => itemKey(i.Id)).join(','),
+                        Fields: 'PrimaryImageAspectRatio,DateCreated,ProductionYear,RecursiveItemCount,ChildCount,ProviderIds,MediaSourceCount',
+                        ImageTypeLimit: 1, EnableTotalRecordCount: false
+                    });
+                    if (!status.isConnected || session()?.session !== ctx.session) return;
+                    const byId = new Map(data.Items.map(i => [itemKey(i.Id), i]));
+                    const cards = batch.map(i => byId.get(itemKey(i.Id))).filter(Boolean);
+                    if (cards.length) await renderSearchRow(ctx, host, type, name, shape, cards);
+                    else status.textContent = 'No results match these tags.';
+                    if (group.length > size) {
+                        const nav = row();
+                        nav.classList.add('padded-left');
+                        if (start) nav.append(button('Previous ' + name, () => render(start - size)));
+                        if (start + size < group.length) nav.append(button('More ' + name, () => render(start + size)));
+                        host.append(nav);
+                    }
+                } catch (error) {
+                    if (host.isConnected) showError(host, error);
+                }
+            }
+            render(0);
+        }
+        if (!root.childElementCount) root.append(element('div', 'No results match these tags.', 'centerMessage'));
+    }
+
     function restoreCards(page) {
+        page.querySelector('.jft-tag-results')?.remove();
         page.classList.remove('jft-tags-only');
         page.querySelectorAll('.jft-unmatched').forEach(node => node.classList.remove('jft-unmatched'));
     }
@@ -361,12 +496,21 @@ function createTagToolkit(session, reloadHome) {
         expand(false);
         inner.append(toggle);
         host.append(panel);
+        // KefinTweaks changes the active media tab without changing the URL
+        // when the text field is empty.
+        function tabChanged(event) {
+            if (!event.target.closest('.smart-search-btn') || !page.classList.contains('jft-tags-only')) return;
+            storeFilters(pendingFilters, searchTab(page));
+            changed();
+        }
+        inner.addEventListener('click', tabChanged);
         native.addEventListener('input', changed);
         restore(pendingFilters);
         return {
             native, parentId, changed, restore,
             remove() {
                 window.clearInterval(watch);
+                inner.removeEventListener('click', tabChanged);
                 native.removeEventListener('input', changed);
                 restoreCards(page);
                 panel.remove();
@@ -506,7 +650,6 @@ function createTagToolkit(session, reloadHome) {
         }
         const byId = inline && new Map(items.map(item => [itemKey(item.Id), item]));
         let scoped;
-        let sequence = 0;
         let refresh = () => {};
         function results() {
             const required = [...include].map(lower);
@@ -517,8 +660,8 @@ function createTagToolkit(session, reloadHome) {
                     required[match.selectedIndex ? 'some' : 'every'](t => tags.includes(t)));
             }
 
-            function renderList(scope) {
-                paginate(list, scope.filter(matches), item => {
+            if (!inline) {
+                return paginate(list, items.filter(matches), item => {
                     const link = element('a', title(item), 'jft-result');
                     link.href = '#/details?' + new URLSearchParams({ id: item.Id.replaceAll('-', ''), serverId: ctx.api.serverId() });
                     link.append(element('small', item.Tags.join(' · ') || item.Type));
@@ -526,45 +669,46 @@ function createTagToolkit(session, reloadHome) {
                 }, clamp(config.ResultsPerPage, 5, 100));
             }
 
-            if (!inline) return renderList(items);
             const { page, native, parentId } = inline;
             const active = Boolean(required.length || blocked.length);
             restoreCards(page);
             list.replaceChildren();
-            ++sequence;
             refresh = () => {};
             if (!active) return;
 
-            // Only tag-only browsing needs its own list. With a query, keep
-            // Jellyfin's cards, sections, order, actions and provider ranking.
-            let tagOnly;
+            // The text provider owns its results. Keep tag rows separate so a
+            // delayed render or provider cleanup cannot overwrite the other view.
+            let previous;
             refresh = async () => {
-                const empty = !native.value.trim();
-                if (empty !== tagOnly) {
-                    tagOnly = empty;
-                    ++sequence;
+                const mode = native.value.trim() ? 'text' : searchTab(page) || 'all';
+                if (mode !== previous) {
+                    previous = mode;
                     restoreCards(page);
-                    page.classList.toggle('jft-tags-only', empty);
                     list.replaceChildren();
-                    if (empty) {
-                        if (!parentId) return renderList(items);
-                        const run = sequence;
+                    if (mode !== 'text') {
+                        page.classList.add('jft-tags-only');
+                        const root = element('div', undefined, 'jft-tag-results');
+                        body.parentElement.after(root);
                         try {
-                            scoped ??= ctx.api.getItems(ctx.userId, {
-                                Recursive: true, ParentId: parentId, EnableImages: false,
-                                EnableUserData: false, EnableTotalRecordCount: false
-                            });
-                            const data = await scoped;
-                            if (run !== sequence || !list.isConnected) return;
-                            const ids = new Set(data.Items.map(i => itemKey(i.Id)));
-                            renderList(items.filter(i => ids.has(itemKey(i.Id))));
+                            let filtered = items.filter(matches);
+                            if (parentId) {
+                                scoped ??= ctx.api.getItems(ctx.userId, {
+                                    Recursive: true, ParentId: parentId, EnableImages: false,
+                                    EnableUserData: false, EnableTotalRecordCount: false
+                                });
+                                const data = await scoped;
+                                if (!root.isConnected || session()?.session !== ctx.session) return;
+                                const ids = new Set(data.Items.map(i => itemKey(i.Id)));
+                                filtered = filtered.filter(i => ids.has(itemKey(i.Id)));
+                            }
+                            tagRows(ctx, root, filtered, mode, clamp(config.ResultsPerPage || 30, 5, 100));
                         } catch (error) {
                             scoped = undefined;
-                            if (run === sequence) showError(list, error);
+                            if (root.isConnected) showError(root, error);
                         }
                     }
                 }
-                if (empty) return;
+                if (mode !== 'text') return;
                 const info = filterCards(page, id => matches(byId.get(id)));
                 if (list.textContent !== info) list.textContent = info;
             };
@@ -579,7 +723,8 @@ function createTagToolkit(session, reloadHome) {
             save.disabled = !include.size && !exclude.size;
             if (inline) {
                 if (!save.disabled) selected.append(clear);
-                storeFilters({ include: [...include], exclude: [...exclude], mode: match.selectedIndex ? 'any' : 'all' });
+                const tab = !save.disabled && !inline.native.value.trim() ? searchTab(inline.page) : undefined;
+                storeFilters({ include: [...include], exclude: [...exclude], mode: match.selectedIndex ? 'any' : 'all' }, tab);
             }
             choices();
             results();

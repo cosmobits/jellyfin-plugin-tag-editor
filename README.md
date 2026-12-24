@@ -9,7 +9,7 @@ The plugin loads its own web UI automatically. It does not require a JavaScript 
 Go to **Dashboard → Plugins → Tag Toolkit → Settings** and refresh Jellyfin Web after saving. Search, smart suggestions, tag management and bulk editing are enabled by default. Each can be disabled independently. Home rows are opt-in.
 
 - **Find by tags** is in the profile dropdown. On clients where the avatar opens Settings, look just below Profile. Use + to include, − to exclude, then choose **Match all** or **Match any**. Exclusions always win. Name a search to save and reopen it. Settings control the default match mode, saved searches and page size.
-- **Filter by tags** narrows the cards already returned by the active search provider. The cards keep their order, artwork and actions. Only loaded results can be filtered. With no text, you can browse matching titles by tag alone. **Clear tags** restores the original results without clearing your text. Disable this control separately under **Advanced tag combinations**.
+- **Filter by tags** narrows the cards already returned by the active search provider. The cards keep their order, artwork and actions. Only loaded results can be filtered. With no text, matching titles appear as poster rows by media type. Clear the text to return to those rows while keeping your tags. **Clear tags** restores the original results without clearing your text. Disable this control separately under **Advanced tag combinations**.
 - Copy the search URL to reopen a filtered search. Both `#/search` and `#/search.html` work. For example, `#/search.html?query=party&type=videos&tag=Comedy&excludeTag=Horror` includes Comedy and excludes Horror. Repeat `tag` and set `tagMatch=all` or `tagMatch=any` to combine tags. Tag names are visible in the link.
 - **Suggested tags** appear in the item editor. Shared tags carry three times the weight of shared genres. Choose whether to include genres and recent additions, and set a suggestion limit. Suggestions use local library metadata and require no external service.
 - **Home rows** include popular, favorite, recently added, trending and random tags. Choose which to display and set limits, minimum usage, count visibility and exclusions. Use **Choose favorites** on Home to pin tags. Recent tags rank by number of newly added items within the configured period. Trending compares tag counts in two consecutive groups of videos sorted by the user's last play date. Row badges show total visible item counts.
@@ -52,7 +52,7 @@ Type to see matching library tags. Click a suggestion or use the arrow keys and 
 ## Install a local build
 
 1. Build the package with the command below, or use the prepared ZIP in `artifacts/`.
-2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.2.0` inside its **data directory's `plugins` folder**.
+2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.3.0` inside its **data directory's `plugins` folder**.
 3. Extract `Jellyfin.Plugin.TagEditor.dll` from the ZIP directly into that folder.
 4. Start Jellyfin and refresh the browser. The plugin should appear in **Dashboard → Plugins**.
 
