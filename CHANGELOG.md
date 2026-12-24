@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2.0
+
+- Move Manage tags from Home to the administrator's profile menu.
+- Combine tag removal scope, affected titles and confirmation on one screen.
+- Filter existing Jellyfin and KefinTweaks search cards in place and restore tag criteria from search URLs.
+
 ## 1.2.1.0
 
 - Restore Manage tags and bulk editing on servers using the newer user enumeration API. Keep parental-control checks in place.

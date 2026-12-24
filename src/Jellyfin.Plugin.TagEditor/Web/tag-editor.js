@@ -15,7 +15,7 @@
     let permission;
     let dialogState;
     let opening = false;
-    const toolkit = createTagToolkit(session);
+    const toolkit = createTagToolkit(session, reloadHome);
     let homeKey = '';
     let homePendingKey = '';
     let homeLoadedKey = '';
@@ -215,6 +215,13 @@
         if (section.childElementCount) container.prepend(section);
     }
 
+    function reloadHome() {
+        if (destroyed) return;
+        homeLoadedKey = '';
+        removePopularTags();
+        schedule();
+    }
+
     async function refreshPopularTags() {
         if (destroyed) return;
         const ctx = homeContext();
@@ -227,12 +234,6 @@
             removePopularTags();
         }
         if (!ctx || homePendingKey === key) return;
-        ctx.reloadHome = () => {
-            if (destroyed || homeContext()?.session !== key) return;
-            homeLoadedKey = '';
-            removePopularTags();
-            schedule();
-        };
         if (homeLoadedKey !== key) {
             homePendingKey = key;
             try {
@@ -524,11 +525,12 @@
     }
 
     document.addEventListener('viewshow', schedule, { signal: listeners.signal });
+    window.addEventListener('popstate', toolkit.navigate, { signal: listeners.signal });
     window.addEventListener('hashchange', schedule, { signal: listeners.signal });
     const observer = new MutationObserver(() => {
         if (!dialogState) schedule();
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-id'] });
     // ApiClient is initialized asynchronously and may change when switching accounts/servers.
     const sessionWatcher = window.setInterval(() => {
         const current = context();

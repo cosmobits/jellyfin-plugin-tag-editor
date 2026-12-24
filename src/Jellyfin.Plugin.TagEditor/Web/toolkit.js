@@ -1,5 +1,5 @@
 // Shared by the home page and the item editor. Delivered inside the client asset closure.
-function createTagToolkit(session) {
+function createTagToolkit(session, reloadHome) {
     'use strict';
     let modal;
     let history = [];
@@ -72,6 +72,7 @@ function createTagToolkit(session) {
         if (owner !== session) {
             history = [];
             settings = undefined;
+            adminCheck = undefined;
             document.querySelectorAll('.jft-profile').forEach(entry => entry.remove());
         }
         owner = session;
@@ -101,19 +102,16 @@ function createTagToolkit(session) {
 
     async function loadHome(ctx) {
         const config = await configuration(ctx);
-        const admin = (config.EnableManagement || config.EnableBulk)
-            && (await ctx.api.getCurrentUser()).Policy?.IsAdministrator;
         const rows = config.ShowPopularTags || config.ShowFavoriteTags || config.ShowRecentTags
             || config.ShowTrendingTags || config.ShowRandomTags;
         const data = rows ? await get(ctx, 'Home').catch(() => ({ unavailable: true })) : {};
-        return { config, admin, data };
+        return { config, data };
     }
 
     function home(ctx, state, section, addRow) {
-        const { config, admin, data } = state;
+        const { config, data } = state;
         const actions = row();
         const available = (data.Available || []).map(fields);
-        if (admin) actions.append(button('Manage tags', () => open(ctx, config, true)));
         if (config.ShowFavoriteTags && !data.unavailable) actions.append(button('Choose favorites', () => {
             const dialog = show('Favorite tags');
             const selected = new Set(read(ctx, 'pins'));
@@ -202,6 +200,7 @@ function createTagToolkit(session) {
     }
 
     let settings;
+    let adminCheck;
     let navigationKey;
     let searchPanel;
 
@@ -214,90 +213,162 @@ function createTagToolkit(session) {
     }
 
     // Support both the avatar dropdown and clients where the avatar opens Preferences.
-    function profileEntry(ctx, config, anchor, menu) {
-        if (!anchor || anchor.parentElement.querySelector('.jft-profile')) return;
-        const entry = button('Find by tags', () => {
+    function profileEntry(ctx, config, anchor, menu, manage) {
+        const title = manage ? 'Manage tags' : 'Find by tags';
+        const key = manage ? 'jft-manage' : 'jft-find';
+        const glyph = manage ? 'local_offer' : 'label';
+        if (!anchor || anchor.parentElement.querySelector('.' + key)) return;
+        const entry = button(title, () => {
             if (menu) {
                 const backdrop = menu.closest('.MuiModal-root, #app-user-menu')?.querySelector('.MuiBackdrop-root');
                 if (backdrop) backdrop.click();
                 else menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
             }
-            open(ctx, config, false);
-        }, anchor.className + ' jft-profile');
-        entry.setAttribute('aria-label', 'Find by tags');
+            open(ctx, config, manage);
+        }, anchor.className + ' jft-profile ' + key);
+        entry.setAttribute('aria-label', title);
         if (menu) {
             entry.setAttribute('role', 'menuitem');
             entry.tabIndex = -1;
             const icon = anchor.querySelector('.MuiListItemIcon-root')?.cloneNode(false) || element('span');
             const label = anchor.querySelector('.MuiListItemText-root')?.cloneNode(false) || element('span');
-            icon.append(element('span', 'label', 'material-icons'));
+            icon.append(element('span', glyph, 'material-icons'));
             icon.setAttribute('aria-hidden', 'true');
-            label.textContent = 'Find by tags';
+            label.textContent = title;
             entry.replaceChildren(icon, label);
         } else {
-            const icon = element('span', 'label', 'material-icons listItemIcon listItemIcon-transparent');
+            const icon = element('span', glyph, 'material-icons listItemIcon listItemIcon-transparent');
             icon.setAttribute('aria-hidden', 'true');
             const item = element('div', undefined, 'listItem');
-            item.append(icon, element('div', 'Find by tags', 'listItemBody'));
+            item.append(icon, element('div', title, 'listItemBody'));
             entry.replaceChildren(item);
         }
-        anchor.after(entry);
+        const finder = manage && !anchor.getAttribute('href')?.includes('/metadata') && anchor.parentElement.querySelector('.jft-find');
+        (finder || anchor).after(entry);
+    }
+
+    const searchPath = /(^|\/)search(?:\.html)?\/?$/i;
+    const itemKey = id => lower(id.replaceAll('-', ''));
+
+    // KefinTweaks replaces the hash with just query and type during a search.
+    // Keep our criteria across those writes without patching the router.
+    function urlFilters() {
+        const [path, query] = location.hash.split('?');
+        const params = new URLSearchParams(searchPath.test(path) ? query : '');
+        return {
+            include: params.getAll('tag').filter(Boolean),
+            exclude: params.getAll('excludeTag').filter(Boolean),
+            mode: params.get('tagMatch')
+        };
+    }
+
+    let pendingFilters = urlFilters();
+    function navigate() {
+        pendingFilters = urlFilters();
+        if (searchPath.test(location.hash.split('?')[0])) searchPanel?.restore(pendingFilters);
+    }
+
+    function storeFilters(filters) {
+        const [path, query] = location.hash.split('?');
+        if (!searchPath.test(path)) return;
+        pendingFilters = filters;
+        const params = new URLSearchParams(query);
+        for (const key of ['tag', 'excludeTag', 'tagMatch']) params.delete(key);
+        for (const tag of filters.include) params.append('tag', tag);
+        for (const tag of filters.exclude) params.append('excludeTag', tag);
+        if (filters.include.length > 1) params.set('tagMatch', filters.mode);
+        const hash = path + (params.size ? '?' + params : '');
+        if (hash !== location.hash) window.history.replaceState(window.history.state, '', hash);
+    }
+
+    function restoreCards(page) {
+        page.classList.remove('jft-tags-only');
+        page.querySelectorAll('.jft-unmatched').forEach(node => node.classList.remove('jft-unmatched'));
+    }
+
+    function filterCards(page, matches) {
+        const sections = new Map();
+        let count = 0;
+        const smart = page.querySelector('#smart-search-results, .smart-search-results');
+        const results = smart && smart.style.display !== 'none' ? smart : page.querySelector('.searchResults');
+        if (!results) return '';
+        const cards = results.querySelectorAll('.card[data-id]:not(.skeleton-card)');
+        for (const card of cards) {
+            const visible = matches(itemKey(card.dataset.id));
+            if (visible) count++;
+            card.classList.toggle('jft-unmatched', !visible);
+            const section = card.closest('.verticalSection');
+            if (section) sections.set(section, sections.get(section) || visible);
+        }
+        for (const [section, visible] of sections) section.classList.toggle('jft-unmatched', !visible);
+        if (!cards.length) return '';
+        return count ? count + ' of ' + cards.length + ' results' : 'No results match these tags.';
     }
 
     function attachSearch(ctx, config, native, parentId) {
         const page = native.closest('#searchPage');
-        const host = native.closest('.searchFields');
-        const inner = host?.querySelector('.searchFieldsInner');
+        const host = native.closest('.searchFields') || native.closest('#smart-search-wrapper')?.parentElement;
+        const inner = host?.querySelector('.smart-search-buttons') || host?.querySelector('.searchFieldsInner');
         if (!inner) return;
         const panel = element('div', undefined, 'jft-search jft-body');
         panel.id = 'jft-search-panel';
-        const toggle = button('Filter by tags', async () => {
-            if (!panel.hidden) {
-                close();
-                return;
-            }
-            panel.hidden = false;
-            toggle.setAttribute('aria-expanded', 'true');
-            panel.textContent = 'Loading tags…';
-            const revision = ++request;
-            try {
-                const items = await get(ctx, 'Catalog');
-                if (request !== revision || !panel.isConnected) return;
-                panel.replaceChildren();
-                refresh = searchLibrary(ctx, config, panel, items, { native, page, parentId });
-            } catch (error) {
-                if (revision === request) showError(panel, error);
-            }
+        const toggle = button('Filter by tags', () => {
+            const expanded = toggle.getAttribute('aria-expanded') !== 'true';
+            expand(expanded);
+            if (expanded) load();
         }, 'jft-button jft-toggle');
         toggle.setAttribute('aria-controls', panel.id);
-        let request = 0;
-        let refresh;
-        let timer;
-        let previous = native.value;
+        let view;
+        let loading = false;
+        let previousHash = location.hash;
+        // replaceState emits neither popstate nor hashchange and a cached result
+        // need not mutate the DOM. Watch only while the search page is mounted.
+        const watch = window.setInterval(() => {
+            if (location.hash !== previousHash) changed();
+        }, 350);
+        function expand(expanded) {
+            toggle.setAttribute('aria-expanded', expanded);
+            panel.classList.toggle('jft-folded', !expanded);
+            if (expanded) panel.querySelector('input')?.focus();
+        }
+        async function load() {
+            if (loading || view) return;
+            loading = true;
+            panel.textContent = 'Loading tags…';
+            try {
+                const items = await get(ctx, 'Catalog');
+                if (!panel.isConnected || session()?.session !== ctx.session) return;
+                panel.replaceChildren();
+                view = searchLibrary(ctx, config, panel, items, { native, page, parentId, expand });
+            } catch (error) {
+                if (panel.isConnected) showError(panel, error);
+            } finally {
+                loading = false;
+            }
+        }
+        function restore(filters) {
+            if (view) view.restore(filters);
+            else if (filters.include.length || filters.exclude.length) load();
+        }
         function changed() {
-            if (native.value === previous) return;
-            previous = native.value;
-            window.clearTimeout(timer);
-            timer = window.setTimeout(() => refresh?.(), 250);
+            if (!panel.isConnected || !searchPath.test(location.hash.split('?')[0])) return;
+            if (location.hash !== previousHash) {
+                if (pendingFilters.include.length || pendingFilters.exclude.length) storeFilters(pendingFilters);
+                previousHash = location.hash;
+            }
+            view?.refresh();
         }
-        function close() {
-            request++;
-            refresh = null;
-            window.clearTimeout(timer);
-            panel.replaceChildren();
-            panel.hidden = true;
-            toggle.setAttribute('aria-expanded', 'false');
-            page.classList.remove('jft-filtered');
-        }
-        close();
+        expand(false);
         inner.append(toggle);
         host.append(panel);
         native.addEventListener('input', changed);
+        restore(pendingFilters);
         return {
-            native, parentId, changed,
+            native, parentId, changed, restore,
             remove() {
-                close();
+                window.clearInterval(watch);
                 native.removeEventListener('input', changed);
+                restoreCards(page);
                 panel.remove();
                 toggle.remove();
             }
@@ -305,15 +376,16 @@ function createTagToolkit(session) {
     }
 
     async function sync(ctx, route) {
-        const path = route.path.toLowerCase();
+        const path = searchPath.test(route.path) ? '/search' : route.path.toLowerCase();
         if (owner !== ctx?.session || navigationKey !== path) {
+            if (navigationKey && navigationKey !== path) pendingFilters = urlFilters();
             reset(ctx?.session);
             navigationKey = path;
         }
         if (!ctx) return;
         const menu = document.querySelector('#app-user-menu [role="menu"], [role="menu"]#app-user-menu');
         const profile = path.endsWith('mypreferencesmenu') && document.querySelector('.page:not(.hide) a[href*="userprofile"]');
-        const native = /(^|\/)search\/?$/.test(path) && document.querySelector('#searchPage:not(.hide) #searchTextInput');
+        const native = path === '/search' && document.querySelector('#searchPage:not(.hide) #searchTextInput');
         const parentId = new URLSearchParams(route.query).get('parentId');
         if (searchPanel && (searchPanel.native !== native || searchPanel.parentId !== parentId)) {
             searchPanel.remove();
@@ -322,12 +394,24 @@ function createTagToolkit(session) {
         if (!menu && !profile && !native) return;
         try {
             const config = await configuration(ctx);
-            if (!config.EnableCombinations || owner !== ctx.session || navigationKey !== path) return;
-            if (menu?.isConnected) profileEntry(ctx, config, menu.querySelector('a[href*="mypreferencesmenu"]') || menu.querySelector('[role=menuitem]'), menu);
-            if (profile?.isConnected) profileEntry(ctx, config, profile);
-            if (native?.isConnected && config.ShowSearchFilters !== false) {
+            if (owner !== ctx.session || navigationKey !== path) return;
+            if (native?.isConnected && config.EnableCombinations && config.ShowSearchFilters !== false) {
                 searchPanel ??= attachSearch(ctx, config, native, parentId);
                 searchPanel?.changed();
+            }
+            const place = manage => {
+                if (menu?.isConnected) {
+                    const anchor = (manage && menu.querySelector('a[href*="/metadata"]'))
+                        || menu.querySelector('a[href*="mypreferencesmenu"]') || menu.querySelector('[role=menuitem]');
+                    profileEntry(ctx, config, anchor, menu, manage);
+                }
+                if (profile?.isConnected) profileEntry(ctx, config, profile, null, manage);
+            };
+            if (config.EnableCombinations) place(false);
+            if ((menu || profile) && (config.EnableManagement || config.EnableBulk)) {
+                adminCheck ??= ctx.api.getCurrentUser().catch(error => { adminCheck = undefined; throw error; });
+                const user = await adminCheck;
+                if (user.Policy?.IsAdministrator && owner === ctx.session && navigationKey === path) place(true);
             }
         } catch (error) {
             console.debug('[Tag Toolkit] Could not load navigation.', error);
@@ -365,7 +449,7 @@ function createTagToolkit(session) {
         const names = distinct([...indexTags(items).keys()]).sort((a, b) => a.localeCompare(b));
         const include = new Set();
         const exclude = new Set();
-        const match = select('Match', ['Match all', 'Match any'], results);
+        const match = select('Match', ['Match all', 'Match any'], () => update());
         match.selectedIndex = config.MatchAllByDefault ? 0 : 1;
         const search = input('Search tags', choices);
         const selected = row();
@@ -399,11 +483,20 @@ function createTagToolkit(session) {
             }
         }
         function choices() {
-            const found = names.filter(t => lower(t).includes(lower(search.value)) && !include.has(t) && !exclude.has(t));
+            const picked = new Set([...include, ...exclude].map(lower));
+            const found = names.filter(t => lower(t).includes(lower(search.value)) && !picked.has(lower(t)));
             const exact = found.findIndex(name => same(name, search.value));
             if (exact > 0) found.unshift(...found.splice(exact, 1));
             suggestions.replaceChildren(...found.slice(0, 10).map(name => {
-                const pick = set => { set.add(name); search.value = ''; update(); search.focus(); };
+                const pick = set => {
+                    set.add(name);
+                    search.value = '';
+                    update();
+                    if (inline) {
+                        inline.expand(false);
+                        inline.native.focus();
+                    } else search.focus();
+                };
                 const yes = button('+ ' + name, () => pick(include));
                 const no = button('−', () => pick(exclude));
                 no.setAttribute('aria-label', 'Exclude ' + name);
@@ -411,54 +504,71 @@ function createTagToolkit(session) {
                 return row(yes, no);
             }));
         }
+        const byId = inline && new Map(items.map(item => [itemKey(item.Id), item]));
+        let scoped;
         let sequence = 0;
-        let lastQuery;
-        let matchingIds;
-        async function results() {
-            const run = ++sequence;
+        let refresh = () => {};
+        function results() {
             const required = [...include].map(lower);
             const blocked = [...exclude].map(lower);
-            let scope = items;
-            if (inline) {
-                const active = Boolean(required.length || blocked.length);
-                inline.page.classList.toggle('jft-filtered', active);
-                list.replaceChildren();
-                if (!active) return;
-                const query = inline.native.value.trim();
-                if (query || inline.parentId) {
-                    list.textContent = 'Searching…';
-                    // Let Jellyfin apply its normal text matching and library scope.
-                    if (query !== lastQuery) {
-                        lastQuery = query;
-                        matchingIds = Promise.resolve().then(() => ctx.api.getItems(ctx.userId, {
-                            Recursive: true, SearchTerm: query || undefined, ParentId: inline.parentId || undefined,
-                            IncludeItemTypes: 'Movie,Video,MusicVideo,Episode,Series,MusicAlbum',
-                            EnableImages: false, EnableUserData: false, EnableTotalRecordCount: false
-                        })).then(data => new Set(data.Items.map(i => i.Id.replaceAll('-', ''))));
-                    }
-                    try {
-                        const ids = await matchingIds;
-                        if (run !== sequence || !list.isConnected || inline.native.value.trim() !== query) return;
-                        scope = items.filter(i => ids.has(i.Id.replaceAll('-', '')));
-                    } catch (error) {
-                        if (run !== sequence || !list.isConnected) return;
-                        lastQuery = undefined;
-                        showError(list, error);
-                        return;
-                    }
-                }
-            }
-            const found = scope.filter(item => {
-                const tags = item.Tags.map(lower);
+            function matches(item) {
+                const tags = item?.Tags.map(lower) || [];
                 return !blocked.some(t => tags.includes(t)) && (!required.length ||
                     required[match.selectedIndex ? 'some' : 'every'](t => tags.includes(t)));
-            });
-            paginate(list, found, item => {
-                const link = element('a', title(item), 'jft-result');
-                link.href = '#/details?' + new URLSearchParams({ id: item.Id.replaceAll('-', ''), serverId: ctx.api.serverId() });
-                link.append(element('small', item.Tags.join(' · ') || item.Type));
-                return link;
-            }, clamp(config.ResultsPerPage, 5, 100));
+            }
+
+            function renderList(scope) {
+                paginate(list, scope.filter(matches), item => {
+                    const link = element('a', title(item), 'jft-result');
+                    link.href = '#/details?' + new URLSearchParams({ id: item.Id.replaceAll('-', ''), serverId: ctx.api.serverId() });
+                    link.append(element('small', item.Tags.join(' · ') || item.Type));
+                    return link;
+                }, clamp(config.ResultsPerPage, 5, 100));
+            }
+
+            if (!inline) return renderList(items);
+            const { page, native, parentId } = inline;
+            const active = Boolean(required.length || blocked.length);
+            restoreCards(page);
+            list.replaceChildren();
+            ++sequence;
+            refresh = () => {};
+            if (!active) return;
+
+            // Only tag-only browsing needs its own list. With a query, keep
+            // Jellyfin's cards, sections, order, actions and provider ranking.
+            let tagOnly;
+            refresh = async () => {
+                const empty = !native.value.trim();
+                if (empty !== tagOnly) {
+                    tagOnly = empty;
+                    ++sequence;
+                    restoreCards(page);
+                    page.classList.toggle('jft-tags-only', empty);
+                    list.replaceChildren();
+                    if (empty) {
+                        if (!parentId) return renderList(items);
+                        const run = sequence;
+                        try {
+                            scoped ??= ctx.api.getItems(ctx.userId, {
+                                Recursive: true, ParentId: parentId, EnableImages: false,
+                                EnableUserData: false, EnableTotalRecordCount: false
+                            });
+                            const data = await scoped;
+                            if (run !== sequence || !list.isConnected) return;
+                            const ids = new Set(data.Items.map(i => itemKey(i.Id)));
+                            renderList(items.filter(i => ids.has(itemKey(i.Id))));
+                        } catch (error) {
+                            scoped = undefined;
+                            if (run === sequence) showError(list, error);
+                        }
+                    }
+                }
+                if (empty) return;
+                const info = filterCards(page, id => matches(byId.get(id)));
+                if (list.textContent !== info) list.textContent = info;
+            };
+            refresh();
         }
         function update() {
             selected.replaceChildren();
@@ -467,27 +577,47 @@ function createTagToolkit(session) {
                     () => { set.delete(tag); update(); }, set === include ? 'jft-primary' : 'jft-danger'));
             }
             save.disabled = !include.size && !exclude.size;
+            if (inline) {
+                if (!save.disabled) selected.append(clear);
+                storeFilters({ include: [...include], exclude: [...exclude], mode: match.selectedIndex ? 'any' : 'all' });
+            }
             choices();
             results();
         }
         const tools = row(search, match);
-        if (inline) tools.append(button('Clear tags', () => {
+        const clear = inline && button('Clear tags', () => {
             include.clear();
             exclude.clear();
             search.value = '';
             update();
+            inline.expand(false);
             inline.native.focus();
-        }));
+        });
         search.addEventListener('keydown', event => {
             if (event.key !== 'Enter' || !search.value.trim() || event.isComposing) return;
             event.preventDefault();
             suggestions.querySelector('button')?.click();
         });
         if (config.AllowSavedSearches) { tools.append(save); presets(); }
-        body.append(saved, tools, selected, element('small', 'Use + to include a tag or − to exclude it.'), suggestions, list);
-        update();
-        search.focus();
-        return results;
+        const picker = element('div', undefined, 'jft-picker');
+        picker.append(saved, tools, element('small', 'Use + to include a tag or − to exclude it.'), suggestions);
+        body.append(selected, picker, list);
+        if (!inline) {
+            update();
+            search.focus();
+            return;
+        }
+        function restore(filters) {
+            include.clear();
+            exclude.clear();
+            filters.include.forEach(t => include.add(t));
+            filters.exclude.forEach(t => exclude.add(t));
+            match.selectedIndex = filters.mode ? Number(filters.mode === 'any') : Number(!config.MatchAllByDefault);
+            update();
+        }
+        restore(pendingFilters);
+        if (!body.classList.contains('jft-folded')) search.focus();
+        return { restore, refresh: () => refresh() };
     }
 
     function dashboard(ctx, config, dialog, body, items, protectedTags) {
@@ -556,29 +686,34 @@ function createTagToolkit(session) {
             target.maxLength = 256;
             const scope = select('Scope', ['All matching items', 'Videos only', 'Movies', 'Episodes', 'Series', 'Music albums'], update);
             const affected = items.filter(i => i.Tags.some(t => same(t, name)));
-            const check = button('Preview changes', () => {
-                const changes = candidates().map(item => {
+            const list = element('div', undefined, 'jft-list');
+            const previous = [...panel.childNodes];
+            const label = rename ? 'Rename or merge “' + name + '”' : 'Remove “' + name + '”';
+            let changes;
+            const confirm = button('', () => {
+                if (rename) preview('rename', changes, name + ' → ' + target.value.trim(), name, target.value.trim());
+                else run('remove', changes, label, name);
+            }, rename ? 'jft-primary' : 'jft-danger jft-confirm');
+            function update() {
+                const selected = affected.filter(i => [true, !['Series', 'MusicAlbum'].includes(i.Type), i.Type === 'Movie',
+                    i.Type === 'Episode', i.Type === 'Series', i.Type === 'MusicAlbum'][scope.selectedIndex]);
+                const destination = target.value.trim();
+                changes = selected.map(item => {
                     const next = item.Tags.filter(t => !same(t, name));
-                    if (rename && !next.some(t => same(t, target.value.trim()))) next.push(target.value.trim());
+                    if (rename && !next.some(t => same(t, destination))) next.push(destination);
                     return change(item, next);
                 });
-                preview(rename ? 'rename' : 'remove', changes, rename ? name + ' → ' + target.value.trim() : 'Remove “' + name + '”',
-                    name, target.value.trim());
-            }, 'jft-primary');
-            function candidates() {
-                return affected.filter(i => [true, !['Series', 'MusicAlbum'].includes(i.Type), i.Type === 'Movie',
-                    i.Type === 'Episode', i.Type === 'Series', i.Type === 'MusicAlbum'][scope.selectedIndex]);
+                const count = changes.length;
+                confirm.textContent = (rename ? 'Preview ' : 'Remove from ') + count + (count === 1 ? ' item' : ' items');
+                confirm.disabled = !count || (rename && (!destination || locked(destination)));
+                if (!rename) paginate(list, selected, item => element('div', title(item)), pageSize);
             }
-            function update() {
-                const count = candidates().length;
-                check.textContent = 'Preview ' + count + ' items';
-                check.disabled = !count || (rename && (!target.value.trim() || locked(target.value)));
-            }
-            panel.replaceChildren(element('h3', (rename ? 'Rename or merge “' : 'Remove “') + name + '”'),
-                element('p', 'Matches the whole tag, ignoring capitalization. Other tags stay unchanged.'));
+            panel.replaceChildren(element('h3', label));
             if (rename) panel.append(target, element('p', 'An existing destination merges the tags. Protected destinations cannot be used.'));
-            panel.append(row(scope, check, button('Back', () => view(false))));
+            else panel.append(element('p', 'Only this tag will be removed. All other tags stay on these titles.'));
+            panel.append(row(scope, confirm, button('Cancel', () => panel.replaceChildren(...previous))), list);
             update();
+            dialog.scrollTop = 0;
         }
 
         function selection() {
@@ -736,7 +871,7 @@ function createTagToolkit(session) {
                         history.unshift({ label, changes: reverse });
                         history.length = Math.min(history.length, config.UndoDepth);
                     }
-                    ctx.reloadHome();
+                    reloadHome();
                 }
                 status.textContent = reverse.length + ' updated. ' + (changes.length - processed) + ' unconfirmed or skipped. ' +
                     (failed.length ? 'Issues (' + failed.length + ') ' + failed.slice(0, 5).join(', ') : '');
@@ -747,5 +882,5 @@ function createTagToolkit(session) {
         view(bulkMode);
     }
 
-    return { loadHome, home, smart, reset, sync };
+    return { loadHome, home, smart, reset, sync, navigate };
 }

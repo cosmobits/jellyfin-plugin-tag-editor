@@ -82,7 +82,7 @@ def main():
     archive.with_suffix(".zip.sha256").write_text(f"{sha256}  {archive.name}\n")
     release = [{**metadata, "versions": [{
         "version": version,
-        "changelog": "Fix Manage tags on newer Jellyfin servers, move Find by tags to the profile menu and add tag filters to Search.",
+        "changelog": "Move Manage tags to the profile menu, simplify removal and filter native search cards with shareable tag URLs.",
         "targetAbi": target_abi,
         "sourceUrl": f"https://github.com/{repository}/releases/download/v{version}/{archive.name}",
         "checksum": md5,

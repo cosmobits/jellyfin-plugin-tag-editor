@@ -123,7 +123,24 @@ button.jft-profile:not([role=menuitem]):is(:hover, :focus-visible) { background:
 .jft-search input { flex: 1 1 12rem; min-width: 0; }
 .jft-search select option { background: #202327; color: #eee; }
 .jft-search :focus-visible { outline: 2px solid #67d3ff; outline-offset: 1px; }
-#searchPage.jft-filtered > :is(.searchResults, .searchSuggestions, .noItemsMessage) { display: none !important; }
+#searchPage .jft-unmatched, #searchPage.jft-tags-only > :is(.searchResults, .smart-search-results, .searchSuggestions, .noItemsMessage),
+.jft-folded .jft-picker, .jft-search:empty { display: none !important; }
+.jft-search.jft-folded:has(> .jft-row:empty) { display: none; }
+.jft-search.jft-folded { padding-bottom: 0; }
+.jft-search .jft-list { color: inherit; font-size: .94em; }
+.jft-search > .jft-row { justify-content: center; }
+/* KefinTweaks stacks the search fields in reverse order. */
+.searchFields:has(#smart-search-wrapper) > .jft-search { order: -1; width: 100%; }
+.jft-search .jft-list:not(:has(*)) { text-align: center; }
+.smart-search-buttons .jft-toggle {
+    margin: 0 .25em; padding: .5em .8em; align-self: center; border-radius: 4px;
+    font-size: 1em; min-height: 0; font-weight: 600; background: #444; color: white;
+}
+.smart-search-buttons .jft-toggle[aria-expanded=true] { color: #071820; background: var(--theme-primary-color, #00a4dc); }
+@media (max-width: 30rem) {
+    .smart-search-buttons .jft-toggle { font-size: .92em; padding-inline: .6em; }
+}
+.jft-dialog .jft-confirm { background: #ffb4ab; color: #5d0905; font-weight: 600; }
 @media (max-width: 38rem) {
     .searchFieldsInner:has(.jft-toggle) .inputContainer { min-width: 0; }
     .searchFieldsInner .jft-toggle { font-size: .82em; }

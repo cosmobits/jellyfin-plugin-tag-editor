@@ -290,9 +290,16 @@ test('preview and undo remove only exact matches, recording only successful edit
     await until(() => doc.querySelector('.jft-list strong'));
     const entry = [...doc.querySelectorAll('.jft-list strong')].find(n => n.textContent.startsWith('Sci-Fi ·'));
     entry.parentElement.querySelector('.jft-danger').click();
-    await click('Preview 2 items');
+    const scope = doc.querySelector('[aria-label="Scope"]');
+    assert.ok(scope);
+    assert.match(doc.querySelector('.jft-list').textContent, /Film A/);
+    scope.selectedIndex = 3;
+    scope.onchange();
+    assert.ok(doc.querySelector('.jft-confirm').disabled);
+    scope.selectedIndex = 0;
+    scope.onchange();
     assert.equal(state.calls.length, 0);
-    await click('Apply to 2 items');
+    await click('Remove from 2 items');
     await until(() => doc.querySelector('.jft-status').textContent.includes('Conflict'));
     assert.deepEqual(state.calls.flatMap(c => c.Items.map(i => i.Tags)), [['Space', 'Restricted'], ['Drama']]);
     await click('Undo last change (1)');
@@ -372,7 +379,7 @@ test('profile dropdown opens the finder outside Home without duplicating menu en
     await click('Find by tags');
     await click('+ Drama');
     assert.equal(doc.querySelectorAll('.jft-result').length, 1);
-    assert.equal(doc.querySelectorAll('#app-user-menu .jft-profile').length, 1);
+    assert.equal(doc.querySelectorAll('#app-user-menu .jft-find').length, 1);
     window.location.hash = '#/mypreferencesmenu';
     doc.body.innerHTML = '<div class="page"><a href="#/userprofile?userId=1">Profile</a></div>';
     await until(() => doc.querySelector('.page .jft-profile'));
@@ -384,33 +391,79 @@ function showSearch(window, doc) {
     return doc.querySelector('#searchTextInput');
 }
 
-test('Search works with tags alone and with native text results, ignoring stale responses', async t => {
+test('Search filters native cards in place, including new results, and restores them on clear', async t => {
     const { doc, click, window } = toolkitHome(t);
-    const requests = [];
-    window.ApiClient.getItems = (user, query) => new Promise(resolve => requests.push({ user, query, resolve }));
     const native = showSearch(window, doc);
+    native.value = 'Film';
+    const results = doc.querySelector('.searchResults');
+    results.innerHTML = '<div class="verticalSection"><a class="card" data-id="B">Film B</a></div>' +
+        '<div class="verticalSection"><a class="card" data-id="a">Film A</a></div>';
+    const original = results.querySelector('a');
     await click('Filter by tags');
     await click('+ Space');
-    await until(() => requests.length === 1);
-    assert.equal(requests[0].query.ParentId, 'library');
-    requests[0].resolve({ Items: [{ Id: 'a' }, { Id: 'b' }, { Id: 'c' }] });
-    await until(() => doc.querySelectorAll('.jft-result').length === 2);
-    for (const value of ['Film A', 'Film C']) {
-        native.value = value;
-        native.dispatchEvent(new window.Event('input'));
-        await until(() => requests.at(-1).query.SearchTerm === value);
-    }
-    requests[2].resolve({ Items: [{ Id: 'c' }] });
-    await until(() => doc.querySelector('.jft-result'));
-    requests[1].resolve({ Items: [{ Id: 'a' }] });
-    await delay(20);
-    assert.match(doc.querySelector('.jft-result').textContent, /Film C/);
+    assert.equal(doc.querySelector('.jft-result'), null);
+    assert.ok(original.classList.contains('jft-unmatched'));
+    assert.ok(original.parentElement.classList.contains('jft-unmatched'));
+    assert.match(window.location.hash, /parentId=library&tag=Space/);
+    results.lastChild.insertAdjacentHTML('beforeend', '<a class="card" data-id="b">Another result</a>');
+    await until(() => results.lastChild.lastChild.classList.contains('jft-unmatched'));
     await click('Clear tags');
-    assert.equal(doc.querySelector('.jft-filtered'), null);
-    assert.equal(native.value, 'Film C');
-    assert.equal(doc.querySelector('.searchResults').textContent, 'Original');
+    assert.equal(doc.querySelector('.jft-unmatched'), null);
+    assert.equal(results.querySelector('a'), original);
+    assert.equal(native.value, 'Film');
+    assert.equal(window.location.hash, '#/search?parentId=library');
+});
+
+test('search.html restores a shared tag URL and keeps filters through smart search URL rewrites', async t => {
+    const { doc, window, click } = toolkitHome(t);
+    window.location.hash = '#/search.html?query=party&type=videos&tag=Space&excludeTag=Sci-Fi';
+    doc.body.innerHTML = '<div id="searchPage"><div class="searchFields"><div id="smart-search-wrapper">' +
+        '<input id="searchTextInput" value="party"><div class="smart-search-buttons"></div></div></div>' +
+        '<div id="smart-search-results"><div class="verticalSection"><a data-id="a" class="card">A</a>' +
+        '<a data-id="c" class="card">C</a></div></div></div>';
+    await until(() => doc.querySelector('.smart-search-buttons .jft-toggle') && doc.querySelector('.jft-unmatched'));
+    assert.equal(doc.querySelector('.card:not(.jft-unmatched)').textContent, 'C');
+    window.history.replaceState({ state: 42 }, '', '#/search.html?query=spell&type=all');
+    await until(() => window.location.hash.includes('tag=Space'));
+    assert.equal(window.history.state.state, 42);
+    assert.equal(window.location.hash, '#/search.html?query=spell&type=all&tag=Space&excludeTag=Sci-Fi');
+    await click('Clear tags');
+    assert.equal(window.location.hash, '#/search.html?query=spell&type=all');
+    assert.equal(doc.querySelector('.jft-unmatched'), null);
+});
+
+test('tag-only search stays library scoped and ignores late scope responses after typing', async t => {
+    const { doc, click, window } = toolkitHome(t);
+    const native = showSearch(window, doc);
+    let complete;
+    window.ApiClient.getItems = (user, query) => {
+        assert.equal(query.ParentId, 'library');
+        assert.equal(query.SearchTerm, undefined);
+        return new Promise(resolve => { complete = resolve; });
+    };
     await click('Filter by tags');
-    assert.ok(doc.querySelector('.jft-search').hidden);
+    await click('+ Space');
+    await until(() => complete);
+    native.value = 'Film';
+    native.dispatchEvent(new window.Event('input'));
+    complete({ Items: [{ Id: 'a' }] });
+    await delay(30);
+    assert.equal(doc.querySelector('.jft-result'), null);
+    native.value = '';
+    native.dispatchEvent(new window.Event('input'));
+    await until(() => doc.querySelector('.jft-result'));
+    assert.equal(doc.querySelectorAll('.jft-result').length, 1);
+});
+
+test('Manage tags only appears for admins and works independently of tag search', async t => {
+    const { doc, window, state } = toolkitHome(t, { EnableCombinations: false });
+    await until(() => doc.querySelector('#app-user-menu .jft-manage'));
+    assert.doesNotMatch(doc.querySelector('.homePage').textContent, /Manage tags/);
+    assert.equal(doc.querySelector('.jft-find'), null);
+    state.admin = false;
+    state.user = 'viewer';
+    window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+    await until(() => !doc.querySelector('.jft-manage'));
 });
 
 test('Search filter setting is independent of the profile finder', async t => {
@@ -428,4 +481,28 @@ test('management distinguishes server errors from permission errors', async t =>
     await click('Manage tags');
     await until(() => doc.querySelector('.jft-body').textContent.includes('server log'));
     assert.doesNotMatch(doc.querySelector('.jft-body').textContent, /permission/);
+});
+
+test('multiple includes and exclusions round trip in URLs with reserved characters', async t => {
+    const { doc, window, click } = toolkitHome(t);
+    const native = showSearch(window, doc);
+    native.value = 'party';
+    const base = '#/search.html?query=party&type=videos';
+    window.location.hash = base + '&tag=Space&tag=Rock+%26+Roll&tagMatch=any&excludeTag=Drama';
+    doc.querySelector('.searchResults').innerHTML = '<a class="card" data-id="c">Film C</a>';
+    await until(() => doc.querySelector('.jft-search .jft-primary'));
+    assert.equal(doc.querySelector('.jft-unmatched'), null);
+    assert.match(doc.querySelector('.jft-search').textContent, /Rock & Roll/);
+    const match = doc.querySelector('[aria-label="Match"]');
+    match.selectedIndex = 0;
+    match.dispatchEvent(new window.Event('change'));
+    assert.ok(doc.querySelector('.card.jft-unmatched'));
+    assert.match(window.location.hash, /tagMatch=all/);
+    assert.match(window.location.hash, /tag=Rock\+%26\+Roll/);
+    await click('Clear tags');
+    assert.equal(window.location.hash, base);
+    window.location.hash = base + '&tag=Drama';
+    await until(() => doc.querySelector('.card.jft-unmatched'));
+    window.history.back();
+    await until(() => !doc.querySelector('.jft-unmatched'));
 });

@@ -9,7 +9,8 @@ The plugin loads its own web UI automatically. It does not require a JavaScript 
 Go to **Dashboard → Plugins → Tag Toolkit → Settings** and refresh Jellyfin Web after saving. Search, smart suggestions, tag management and bulk editing are enabled by default. Each can be disabled independently. Home rows are opt-in.
 
 - **Find by tags** is in the profile dropdown. On clients where the avatar opens Settings, look just below Profile. Use + to include, − to exclude, then choose **Match all** or **Match any**. Exclusions always win. Name a search to save and reopen it. Settings control the default match mode, saved searches and page size.
-- **Filter by tags** on Search combines tag filters with the text in Jellyfin's search box. Leave that box empty to search by tags alone. **Clear tags** restores the original results without clearing your text. The Search page control can be disabled separately under **Advanced tag combinations**.
+- **Filter by tags** narrows the cards already returned by the active search provider. The cards keep their order, artwork and actions. Only loaded results can be filtered. With no text, you can browse matching titles by tag alone. **Clear tags** restores the original results without clearing your text. Disable this control separately under **Advanced tag combinations**.
+- Copy the search URL to reopen a filtered search. Both `#/search` and `#/search.html` work. For example, `#/search.html?query=party&type=videos&tag=Comedy&excludeTag=Horror` includes Comedy and excludes Horror. Repeat `tag` and set `tagMatch=all` or `tagMatch=any` to combine tags. Tag names are visible in the link.
 - **Suggested tags** appear in the item editor. Shared tags carry three times the weight of shared genres. Choose whether to include genres and recent additions, and set a suggestion limit. Suggestions use local library metadata and require no external service.
 - **Home rows** include popular, favorite, recently added, trending and random tags. Choose which to display and set limits, minimum usage, count visibility and exclusions. Use **Choose favorites** on Home to pin tags. Recent tags rank by number of newly added items within the configured period. Trending compares tag counts in two consecutive groups of videos sorted by the user's last play date. Row badges show total visible item counts.
 - Favorites, recent tag choices and saved searches are scoped to this browser, server and account. Clearing site data removes them.
@@ -17,9 +18,9 @@ Go to **Dashboard → Plugins → Tag Toolkit → Settings** and refresh Jellyfi
 
 ### Managing tags as an administrator
 
-Open **Home → Manage tags**. Filter the directory by usage or possible duplicates. The duplicate filter compares case, spacing and punctuation. Renaming to an existing tag merges them. Settings control removal, rename/merge and the rare-tag threshold.
+Open **Profile menu → Manage tags**. On clients where the avatar opens Settings, use **Manage tags** there. Filter the directory by usage or possible duplicates. The duplicate filter compares case, spacing and punctuation. Renaming to an existing tag merges them. Settings control removal, rename/merge and the rare-tag threshold.
 
-To remove just **Sci-Fi** across videos, find the exact entry, choose **Remove → Videos only**, then review the before and after lists. Select **Apply** to confirm. Matching ignores capitalization. Other tags, including **Sci-Fi comedy**, are preserved. The scope includes accessible movies, episodes, music videos and standalone videos. Choose **All matching items** to include series and albums too.
+To remove just **Sci-Fi** across videos, find the exact entry, choose **Remove**, and select **Videos only** on the confirmation screen. Check the affected titles and select **Remove from N items** to confirm. Matching ignores capitalization. Other tags, including **Sci-Fi comedy**, are preserved. The scope includes accessible movies, episodes, music videos and standalone videos. Choose **All matching items** to include series and albums too.
 
 **Bulk edit** lets you select individual titles, all filtered results, episodes of a series or supported members of a collection. Copy tags from one title or enter comma-separated additions and removals. The selection persists across filters. Review every page of the preview before applying. Settings allow add-only editing, batch size and undo depth.
 
@@ -51,7 +52,7 @@ Type to see matching library tags. Click a suggestion or use the arrow keys and 
 ## Install a local build
 
 1. Build the package with the command below, or use the prepared ZIP in `artifacts/`.
-2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.1.0` inside its **data directory's `plugins` folder**.
+2. Stop Jellyfin. Create a folder such as `TagEditor_1.2.2.0` inside its **data directory's `plugins` folder**.
 3. Extract `Jellyfin.Plugin.TagEditor.dll` from the ZIP directly into that folder.
 4. Start Jellyfin and refresh the browser. The plugin should appear in **Dashboard → Plugins**.
 
