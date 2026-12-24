@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.2.3.0",
+        "changelog": "Show poster rows for tag-only searches in Jellyfin and KefinTweaks. Keep selected tags when typing or clearing a title.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/cosmobits/jellyfin-plugin-tag-editor/releases/download/v1.2.3.0/jellyfin-plugin-tag-editor_1.2.3.0.zip",
+        "checksum": "baea1bf45c40e04e48f29107b0c78829",
+        "timestamp": "2026-12-24T18:16:15Z"
+      },
+      {
         "version": "1.2.2.0",
         "changelog": "Move Manage tags to the profile menu, simplify removal and filter native search cards with shareable tag URLs.",
         "targetAbi": "10.11.0.0",
