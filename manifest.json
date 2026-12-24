@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.2.2.0",
+        "changelog": "Move Manage tags to the profile menu, simplify removal and filter native search cards with shareable tag URLs.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/cosmobits/jellyfin-plugin-tag-editor/releases/download/v1.2.2.0/jellyfin-plugin-tag-editor_1.2.2.0.zip",
+        "checksum": "30dd3664e305b3f7c1cc5185b6494d21",
+        "timestamp": "2026-12-24T15:27:43Z"
+      },
+      {
         "version": "1.2.1.0",
         "changelog": "Fix Manage tags on newer Jellyfin servers, move Find by tags to the profile menu and add tag filters to Search.",
         "targetAbi": "10.11.0.0",
