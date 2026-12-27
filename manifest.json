@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.2.4.0",
+        "changelog": "Restore autocomplete in Add tags. Highlight existing library tags after a brief typing pause, with exact matches and prefixes first.",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/cosmobits/jellyfin-plugin-tag-editor/releases/download/v1.2.4.0/jellyfin-plugin-tag-editor_1.2.4.0.zip",
+        "checksum": "03a01f17a896377a7f9dc0b54b51c383",
+        "timestamp": "2026-12-27T16:24:27Z"
+      },
+      {
         "version": "1.2.3.0",
         "changelog": "Show poster rows for tag-only searches in Jellyfin and KefinTweaks. Keep selected tags when typing or clearing a title.",
         "targetAbi": "10.11.0.0",
