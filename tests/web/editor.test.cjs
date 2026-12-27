@@ -203,6 +203,71 @@ test('suggestions debounce, prioritize prefixes, skip duplicates and support key
     assert.equal(requests, 1);
 });
 
+test('typing com finds library tags even when the legacy filter and smart suggestions are empty', async t => {
+    const { window, open, state } = setup(t);
+    state.tags = [];
+    const lookups = [];
+    window.ApiClient.getJSON = async url => {
+        if (url.includes('/Suggestions/')) return { Names: [] };
+        lookups.push(url);
+        return url.endsWith('/Items/Filters2')
+            ? { Tags: ['Romantic comedy', 'Compilations', 'COMPILATIONS', 'Comedy', 'Community', 'Other'] }
+            : { Tags: [] };
+    };
+    const modal = await open();
+    const input = modal.querySelector('input');
+    const type = value => { input.value = value; input.dispatchEvent(new window.Event('input')); };
+    type('c');
+    type('co');
+    type('com');
+    assert.equal(lookups.length, 0);
+    await until(() => input.getAttribute('aria-expanded') === 'true');
+    const options = [...modal.querySelectorAll('[role="option"]')];
+    assert.deepEqual(options.map(o => o.textContent), ['Compilations', 'Comedy', 'Community', 'Romantic comedy']);
+    assert.equal(options[0].querySelector('strong').textContent, 'Com');
+    options[0].click();
+    assert.equal(input.value, '');
+    assert.ok(modal.querySelector('[aria-label="Remove Compilations"]'));
+    type('com');
+    await until(() => input.getAttribute('aria-expanded') === 'true');
+    assert.doesNotMatch(modal.querySelector('[role="listbox"]').textContent, /compilations/i);
+    assert.equal(lookups.length, 1);
+});
+
+test('autocomplete falls back when Filters2 only returns genres', async t => {
+    const { window, open } = setup(t);
+    window.ApiClient.getJSON = async url => {
+        if (url.includes('/Suggestions/')) return null;
+        if (url.endsWith('/Items/Filters2')) return { Genres: [] };
+        if (url.endsWith('/Items/Filters')) return { Tags: ['Comedy'] };
+    };
+    const modal = await open();
+    const input = modal.querySelector('input');
+    input.value = 'COM';
+    input.dispatchEvent(new window.Event('input'));
+    await until(() => modal.querySelector('[role="option"]'));
+    assert.equal(modal.querySelector('[role="option"]').textContent, 'Comedy');
+});
+
+test('a transient lookup failure can recover in the same dialog', async t => {
+    const { window, open } = setup(t);
+    let attempts = 0;
+    window.ApiClient.getJSON = async url => {
+        if (url.includes('/Suggestions/')) return null;
+        if (++attempts === 1) throw { status: 503 };
+        return { Tags: ['Compilations'] };
+    };
+    const modal = await open();
+    const input = modal.querySelector('input');
+    input.value = 'co';
+    input.dispatchEvent(new window.Event('input'));
+    await until(() => attempts === 1);
+    input.value = 'com';
+    input.dispatchEvent(new window.Event('input'));
+    await until(() => modal.querySelector('[role="option"]'));
+    assert.equal(attempts, 2);
+});
+
 test('late suggestion results stay dismissed after a comma', async t => {
     const { window, open } = setup(t);
     let resolve;

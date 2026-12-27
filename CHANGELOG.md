@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.4.0
+
+- Restore autocomplete in Add tags when Jellyfin's legacy filter returns no tags.
+- Highlight matches after a brief typing pause and show exact matches and prefixes first.
+
 ## 1.2.3.0
 
 - Show poster rows by media type when you start a search with tags, including in KefinTweaks.

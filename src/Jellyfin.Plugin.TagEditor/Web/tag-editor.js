@@ -252,16 +252,22 @@
     }
 
     async function suggestions(ctx) {
+        // The legacy filter endpoint can return an empty Tags array even for
+        // a tagged library. Older Filters2 responses only contain genres.
+        const load = path => ctx.api.getJSON(ctx.api.getUrl(path, {
+            UserId: ctx.api.getCurrentUserId(), Recursive: true
+        }));
+        let filters;
         try {
-            const filters = await ctx.api.getJSON(ctx.api.getUrl('Items/Filters', {
-                UserId: ctx.api.getCurrentUserId(), Recursive: true
-            }));
-            return (filters.Tags ?? filters.tags ?? [])
-                .map(tag => typeof tag === 'string' ? tag : tag?.Name ?? tag?.name)
-                .filter(tag => typeof tag === 'string' && tag.trim());
-        } catch {
-            return []; // Suggestions are optional; editing still works when unavailable.
+            filters = await load('Items/Filters2');
+        } catch (error) {
+            if ((error?.status ?? error?.statusCode) !== 404) throw error;
         }
+        if (!Array.isArray(filters?.Tags ?? filters?.tags)) filters = await load('Items/Filters');
+        return (filters.Tags ?? filters.tags ?? [])
+            .map(tag => typeof tag === 'string' ? tag : tag?.Name ?? tag?.name)
+            .filter(tag => typeof tag === 'string' && tag.trim())
+            .map(tag => ({ name: tag.trim(), key: tag.trim().toLowerCase() }));
     }
 
     async function open(ctx, launcher) {
@@ -352,18 +358,22 @@
             if (busy || !query) return;
             const run = generation;
             debounce = window.setTimeout(async () => {
-                knownTags ??= suggestions(ctx);
+                knownTags ??= suggestions(ctx).catch(() => {
+                    // Keep manual entry available and retry on the next pause.
+                    knownTags = undefined;
+                    return [];
+                });
                 const names = await knownTags;
                 if (run !== generation || !dialog.isConnected) return;
                 const seen = new Set(tags.map(tag => tag.toLowerCase()));
                 const prefixes = [];
                 const others = [];
-                for (const name of names) {
-                    const key = name.toLowerCase();
+                for (const { name, key } of names) {
                     if (seen.has(key) || !key.includes(query)) continue;
                     seen.add(key);
-                    (key.startsWith(query) ? prefixes : others).push(name);
-                    if (prefixes.length === 8) break;
+                    const group = key.startsWith(query) ? prefixes : others;
+                    if (key === query) prefixes.unshift(name);
+                    else if (group.length < 8) group.push(name);
                 }
                 const matches = prefixes.concat(others).slice(0, 8);
                 if (!matches.length) return;
@@ -372,7 +382,10 @@
                     option.id = `jfte-option-${index}`;
                     option.setAttribute('role', 'option');
                     option.className = `${ROOT}__suggestion`;
-                    option.textContent = name;
+                    const start = name.toLowerCase().indexOf(query);
+                    const match = document.createElement('strong');
+                    match.textContent = name.slice(start, start + query.length);
+                    option.append(name.slice(0, start), match, name.slice(start + query.length));
                     option.addEventListener('click', () => { add(name); input.focus(); });
                     list.append(option);
                 });
@@ -489,6 +502,7 @@
             add(name);
             input.value = pending;
             input.focus();
+            scheduleSuggestions();
         });
         input.focus();
     }
